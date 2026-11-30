@@ -15,7 +15,7 @@ namespace JobSearchBuilder.Services.Providers
         private readonly HttpClient _httpClient;
 
         public string ProviderName { get { return "Gemini"; } }
-        public string ModelId { get { return _settings.Ai.GetModelId("Gemini", "Balanced"); } }
+        public string ModelId { get { return _settings.Ai.GetModelId("Gemini", _settings.Ai.DefaultTier); } }
 
         public GeminiProvider(AppSettings settings, HttpMessageHandler handler = null)
         {

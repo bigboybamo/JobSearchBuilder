@@ -142,6 +142,27 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
+        public async Task SendAsync_ConfiguredMaxOutputTokens_IncludesConfiguredLimit()
+        {
+            // Arrange
+            AppSettings settings = CreateSettings();
+            settings.Ai.DefaultMaxOutputTokens = 3072;
+            FakeCapturingHandler handler = new FakeCapturingHandler("{\"content\":[]}");
+            AnthropicProvider provider = new AnthropicProvider(settings, handler);
+
+            // Act
+            await provider.SendAsync(new LlmRequest
+            {
+                ModelTier = "Balanced",
+                SystemPrompt = "system",
+                UserMessage = "hello"
+            });
+
+            // Assert
+            Assert.That(handler.LastRequestBody, Does.Contain("\"max_tokens\":3072"));
+        }
+
+        [Test]
         public async Task SendAsync_Sonnet55RequestedTool_UsesAutoStrictToolChoice()
         {
             // Arrange

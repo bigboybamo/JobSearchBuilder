@@ -148,6 +148,16 @@ namespace JobSearchBuilder.Services
 
             ai.Provider = (string)aiNode["Provider"] ?? string.Empty;
 
+            string defaultTier = (string)aiNode["DefaultTier"];
+            if (!string.IsNullOrWhiteSpace(defaultTier))
+                ai.DefaultTier = defaultTier;
+
+            ai.DefaultMaxOutputTokens = ReadInt(
+                aiNode,
+                "DefaultMaxOutputTokens",
+                1,
+                ai.DefaultMaxOutputTokens);
+
             JObject modelsNode = (JObject)aiNode["Models"];
             if (modelsNode != null)
             {
@@ -186,6 +196,12 @@ namespace JobSearchBuilder.Services
                 return fromEnvironment;
 
             return GetDotEnvValue(dotEnv, envVarName);
+        }
+
+        public static AiSettings ParseAiSettings(string json)
+        {
+            JObject root = JObject.Parse(json ?? string.Empty);
+            return ReadAiSettings(root);
         }
 
         private static Dictionary<string, string> LoadDotEnv()
@@ -312,12 +328,16 @@ namespace JobSearchBuilder.Services
     public class AiSettings
     {
         public string Provider { get; set; }
+        public string DefaultTier { get; set; }
+        public int DefaultMaxOutputTokens { get; set; }
         public Dictionary<string, Dictionary<string, string>> Models { get; set; }
         public Dictionary<string, string> ApiKeys { get; set; }
 
         public AiSettings()
         {
             Provider = string.Empty;
+            DefaultTier = "Balanced";
+            DefaultMaxOutputTokens = 2048;
             Models = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
             ApiKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }

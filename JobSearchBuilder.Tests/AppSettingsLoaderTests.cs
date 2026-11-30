@@ -74,5 +74,42 @@ namespace JobSearchBuilder.Tests
 
             Assert.That(result, Is.Empty);
         }
+
+        [Test]
+        public void ParseAiSettings_ConfiguredDefaults_ReturnsConfiguredValues()
+        {
+            string json = @"{
+  ""Ai"": {
+    ""Provider"": ""Anthropic"",
+    ""DefaultTier"": ""Fast"",
+    ""DefaultMaxOutputTokens"": 4096
+  }
+}";
+
+            AiSettings settings = AppSettingsLoader.ParseAiSettings(json);
+
+            Assert.That(settings.DefaultTier, Is.EqualTo("Fast"));
+            Assert.That(settings.DefaultMaxOutputTokens, Is.EqualTo(4096));
+        }
+
+        [TestCase(0)]
+        [TestCase(-1)]
+        public void ParseAiSettings_InvalidMaxOutputTokens_UsesDefault(int configuredValue)
+        {
+            string json = "{\"Ai\":{\"DefaultMaxOutputTokens\":" + configuredValue + "}}";
+
+            AiSettings settings = AppSettingsLoader.ParseAiSettings(json);
+
+            Assert.That(settings.DefaultMaxOutputTokens, Is.EqualTo(2048));
+        }
+
+        [Test]
+        public void ParseAiSettings_MissingDefaults_UsesBalancedTierAndDefaultTokenLimit()
+        {
+            AiSettings settings = AppSettingsLoader.ParseAiSettings("{\"Ai\":{}}");
+
+            Assert.That(settings.DefaultTier, Is.EqualTo("Balanced"));
+            Assert.That(settings.DefaultMaxOutputTokens, Is.EqualTo(2048));
+        }
     }
 }

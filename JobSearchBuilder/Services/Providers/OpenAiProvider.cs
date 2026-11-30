@@ -15,7 +15,7 @@ namespace JobSearchBuilder.Services.Providers
         private readonly HttpClient _httpClient;
 
         public string ProviderName { get { return "OpenAI"; } }
-        public string ModelId { get { return _settings.Ai.GetModelId("OpenAI", "Balanced"); } }
+        public string ModelId { get { return _settings.Ai.GetModelId("OpenAI", _settings.Ai.DefaultTier); } }
 
         public OpenAiProvider(AppSettings settings, HttpMessageHandler handler = null)
         {
