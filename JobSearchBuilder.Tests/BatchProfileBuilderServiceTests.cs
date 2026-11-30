@@ -113,6 +113,18 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
+        public async Task BuildBatchAsync_AnthropicProvider_IncludesConfiguredMaxOutputTokens()
+        {
+            _settings.Ai.DefaultMaxOutputTokens = 3072;
+            FakeBatchHandler handler = new FakeBatchHandler(CreateSucceededJsonl("0", "Engineer"));
+            BatchProfileBuilderService service = CreateAnthropicService(handler);
+
+            await service.BuildBatchAsync(new List<string> { "Engineer" });
+
+            Assert.That(handler.LastBatchRequestBody, Does.Contain("\"max_tokens\":3072"));
+        }
+
+        [Test]
         public async Task BuildBatchAsync_AnthropicProvider_UsesAutoStrictBuildQueryProfileTool()
         {
             FakeBatchHandler handler = new FakeBatchHandler(CreateSucceededJsonl("0", "Engineer"));

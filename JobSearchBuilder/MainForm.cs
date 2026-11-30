@@ -241,7 +241,7 @@ namespace JobSearchBuilder
                 AutoSize = true,
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(100, 100, 120),
-                Text = _provider != null ? _provider.ModelId : string.Empty
+                Text = _provider != null ? DescribeDefaultModel(_provider) : string.Empty
             };
             _lblModelId.Top = (pnlFooter.Height - _lblModelId.PreferredHeight) / 2;
             _lblModelId.Left = cboProvider.Left + cboProvider.Width + 10;
@@ -252,7 +252,7 @@ namespace JobSearchBuilder
                 try
                 {
                     _provider = LlmProviderFactory.Create(_config, selected);
-                    _lblModelId.Text = _provider.ModelId;
+                    _lblModelId.Text = DescribeDefaultModel(_provider);
                     AppLog.Info("AI", "ProviderSelection", "Switched provider: " + DescribeProvider(_provider));
                 }
                 catch (Exception ex)
@@ -1211,9 +1211,14 @@ namespace JobSearchBuilder
             }
         }
 
-        private static string DescribeProvider(ILlmProvider provider)
+        private string DescribeDefaultModel(ILlmProvider provider)
         {
-            return provider.ProviderName + " / " + provider.ModelId;
+            return _config.Ai.DefaultTier + " · " + provider.ModelId;
+        }
+
+        private string DescribeProvider(ILlmProvider provider)
+        {
+            return provider.ProviderName + " / " + _config.Ai.DefaultTier + " / " + provider.ModelId;
         }
 
         private async void btnDescribeRole_Click(object sender, EventArgs e)

@@ -179,7 +179,7 @@ namespace JobSearchBuilder.Services
                     ["params"] = new JObject
                     {
                         ["model"] = modelId,
-                        ["max_tokens"] = 2048,
+                        ["max_tokens"] = _settings.Ai.DefaultMaxOutputTokens,
                         ["system"] = new JArray
                         {
                             new JObject

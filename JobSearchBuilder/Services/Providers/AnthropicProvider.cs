@@ -16,7 +16,7 @@ namespace JobSearchBuilder.Services.Providers
         private readonly HttpClient _httpClient;
 
         public string ProviderName { get { return "Anthropic"; } }
-        public string ModelId { get { return _settings.Ai.GetModelId("Anthropic", "Balanced"); } }
+        public string ModelId { get { return _settings.Ai.GetModelId("Anthropic", _settings.Ai.DefaultTier); } }
 
         public AnthropicProvider(AppSettings settings, HttpMessageHandler handler = null)
         {
@@ -77,7 +77,7 @@ namespace JobSearchBuilder.Services.Providers
             JObject payload = new JObject
             {
                 ["model"] = modelId,
-                ["max_tokens"] = 2048,
+                ["max_tokens"] = _settings.Ai.DefaultMaxOutputTokens,
                 ["system"] = new JArray { systemBlock },
                 ["messages"] = new JArray
                 {
