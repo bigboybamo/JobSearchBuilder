@@ -68,8 +68,32 @@ namespace JobSearchBuilder.Services
 
             settings.ConnectionString = (string)root["ConnectionString"];
             settings.Ai = ReadAiSettings(root);
+            settings.OpenCli = ReadOpenCliSettings(root);
 
             return settings;
+        }
+
+        public static OpenCliSettings ParseOpenCliSettings(string json)
+        {
+            JObject root = JObject.Parse(json ?? string.Empty);
+            return ReadOpenCliSettings(root);
+        }
+
+        private static OpenCliSettings ReadOpenCliSettings(JObject root)
+        {
+            OpenCliSettings openCli = new OpenCliSettings();
+            JObject node = root["OpenCli"] as JObject;
+            if (node == null)
+                return openCli;
+
+            string nodePath = (string)node["NodePath"];
+            if (!string.IsNullOrWhiteSpace(nodePath))
+                openCli.NodePath = nodePath;
+
+            openCli.ScriptPath = (string)node["ScriptPath"] ?? string.Empty;
+            openCli.Profile = (string)node["Profile"] ?? string.Empty;
+            openCli.TimeoutSeconds = ReadInt(node, "TimeoutSeconds", 1, openCli.TimeoutSeconds);
+            return openCli;
         }
 
         /// <summary>
@@ -280,9 +304,11 @@ namespace JobSearchBuilder.Services
         public List<string> CommonLocations { get; set; }
         public List<string> CommonExcludeTerms { get; set; }
         public List<string> CommonTimezoneTerms { get; set; }
+        public OpenCliSettings OpenCli { get; set; }
 
         public AppSettings()
         {
+            OpenCli = new OpenCliSettings();
             AtsSourceGroups = new List<AtsSourceGroup>();
             SeniorityLevels = new List<string>();
             CommonRoles = new List<string>();
@@ -322,6 +348,26 @@ namespace JobSearchBuilder.Services
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "JobSearchBuilder",
                 "logs");
+        }
+    }
+
+    /// <summary>
+    /// How to run OpenCLI. <see cref="ScriptPath"/> empty means "find the npm global install".
+    /// <see cref="Profile"/> is passed as --profile to pin commands to one browser profile.
+    /// </summary>
+    public class OpenCliSettings
+    {
+        public string NodePath { get; set; }
+        public string ScriptPath { get; set; }
+        public string Profile { get; set; }
+        public int TimeoutSeconds { get; set; }
+
+        public OpenCliSettings()
+        {
+            NodePath = "node";
+            ScriptPath = string.Empty;
+            Profile = string.Empty;
+            TimeoutSeconds = 60;
         }
     }
 

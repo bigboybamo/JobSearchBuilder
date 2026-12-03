@@ -183,6 +183,8 @@
     <Compile Include="Interfaces\IProfileStore.cs" />
     <Compile Include="Interfaces\ILlmProvider.cs" />
     <Compile Include="Interfaces\IAppLogger.cs" />
+    <Compile Include="Interfaces\IBrowserAutomation.cs" />
+    <Compile Include="Interfaces\ICommandRunner.cs" />
     <Compile Include="MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -190,6 +192,13 @@
       <DependentUpon>MainForm.cs</DependentUpon>
     </Compile>
     <Compile Include="Models\AtsSourceGroup.cs" />
+    <Compile Include="Models\BrowserElementMatch.cs" />
+    <Compile Include="Models\BrowserStatus.cs" />
+    <Compile Include="Models\BrowserTab.cs" />
+    <Compile Include="Models\CommandResult.cs" />
+    <Compile Include="Models\FormField.cs" />
+    <Compile Include="Models\FormFieldType.cs" />
+    <Compile Include="Models\FormSnapshot.cs" />
     <Compile Include="Models\ChipCategory.cs" />
     <Compile Include="Models\ChipCopyResult.cs" />
     <Compile Include="Models\LogLevel.cs" />
@@ -207,6 +216,13 @@
     <Compile Include="Services\AppLog.cs" />
     <Compile Include="Services\AppSettingsLoader.cs" />
     <Compile Include="Services\FileAppLogger.cs" />
+    <Compile Include="Services\FormSnapshotParser.cs" />
+    <Compile Include="Services\InMemoryBrowserAutomation.cs" />
+    <Compile Include="Services\OpenCliBrowserAutomation.cs" />
+    <Compile Include="Services\OpenCliException.cs" />
+    <Compile Include="Services\OpenCliLocator.cs" />
+    <Compile Include="Services\OpenCliResultParser.cs" />
+    <Compile Include="Services\ProcessCommandRunner.cs" />
     <Compile Include="Services\LoggingProfileStore.cs" />
     <Compile Include="Services\LogRedactor.cs" />
     <Compile Include="Services\BatchProfileBuilderService.cs" />
