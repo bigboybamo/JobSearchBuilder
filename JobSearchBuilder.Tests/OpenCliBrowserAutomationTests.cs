@@ -125,6 +125,19 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
+        public async Task SelectAsync_Option_PlacedAfterTerminator()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"selected\":true}}");
+
+            await _automation.SelectAsync(Session, "#notice", "One month");
+
+            Assert.That(_runner.LastArguments, Is.EqualTo(new[]
+            {
+                "browser", "select", "--session", Session, "--", "#notice", "One month"
+            }));
+        }
+
+        [Test]
         public async Task PageCommand_UsesConfiguredTimeout()
         {
             await _automation.UnbindAsync(Session);

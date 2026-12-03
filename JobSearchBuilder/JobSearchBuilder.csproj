@@ -193,6 +193,10 @@
     </Compile>
     <Compile Include="Models\ApplicantFieldKeys.cs" />
     <Compile Include="Models\ApplicantProfile.cs" />
+    <Compile Include="Models\ApplicationAssistResult.cs" />
+    <Compile Include="Models\ApplicationFieldOutcome.cs" />
+    <Compile Include="Models\FieldMapping.cs" />
+    <Compile Include="Models\FieldOutcomeStatus.cs" />
     <Compile Include="Models\AtsSourceGroup.cs" />
     <Compile Include="Models\BrowserElementMatch.cs" />
     <Compile Include="Models\BrowserStatus.cs" />
@@ -218,6 +222,9 @@
     <Compile Include="Services\AppLog.cs" />
     <Compile Include="Services\ApplicantProfileStore.cs" />
     <Compile Include="Services\ApplicantProfileValidator.cs" />
+    <Compile Include="Services\ApplicationAssistService.cs" />
+    <Compile Include="Services\ApplicationFieldToolContract.cs" />
+    <Compile Include="Services\SupportedAtsPlatforms.cs" />
     <Compile Include="Services\AppSettingsLoader.cs" />
     <Compile Include="Services\FileAppLogger.cs" />
     <Compile Include="Services\FormSnapshotParser.cs" />
@@ -279,6 +286,10 @@
     </None>
     <None Include="..\prompts\nl_profile_builder\v4.xml">
       <Link>prompts\nl_profile_builder\v4.xml</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\prompts\application_assist\v1.xml">
+      <Link>prompts\application_assist\v1.xml</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Include="..\prompts\query_suggestions\v1.xml">

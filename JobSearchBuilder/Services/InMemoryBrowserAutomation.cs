@@ -27,6 +27,13 @@ namespace JobSearchBuilder.Services
         public List<BrowserElementMatch> RoleMatches { get; set; }
         public bool FillVerifies { get; set; }
         public Exception NextException { get; set; }
+
+        /// <summary>Forms returned by successive ReadFormAsync calls; <see cref="Form"/> once empty.</summary>
+        public Queue<FormSnapshot> FormSequence { get; private set; }
+
+        /// <summary>Exceptions thrown every time the named operation (e.g. "fill") is called.</summary>
+        public Dictionary<string, Exception> FailOn { get; private set; }
+
         public List<Call> Calls { get; private set; }
         public IList<string> LastUrlPatterns { get; private set; }
 
@@ -38,6 +45,8 @@ namespace JobSearchBuilder.Services
             Form = new FormSnapshot();
             RoleMatches = new List<BrowserElementMatch>();
             FillVerifies = true;
+            FormSequence = new Queue<FormSnapshot>();
+            FailOn = new Dictionary<string, Exception>(StringComparer.Ordinal);
             Calls = new List<Call>();
         }
 
@@ -69,7 +78,7 @@ namespace JobSearchBuilder.Services
         public Task<FormSnapshot> ReadFormAsync(string session)
         {
             Record("readForm", session, null, null);
-            return Task.FromResult(Form);
+            return Task.FromResult(FormSequence.Count > 0 ? FormSequence.Dequeue() : Form);
         }
 
         public Task<bool> FillAsync(string session, string selector, string value)
@@ -81,6 +90,12 @@ namespace JobSearchBuilder.Services
         public Task TypeAsync(string session, string selector, string text)
         {
             Record("type", session, selector, text);
+            return Task.FromResult(0);
+        }
+
+        public Task SelectAsync(string session, string selector, string option)
+        {
+            Record("select", session, selector, option);
             return Task.FromResult(0);
         }
 
@@ -111,6 +126,11 @@ namespace JobSearchBuilder.Services
         private void Record(string operation, string session, string selector, string value)
         {
             Calls.Add(new Call { Operation = operation, Session = session, Selector = selector, Value = value });
+
+            Exception failure;
+            if (FailOn.TryGetValue(operation, out failure))
+                throw failure;
+
             if (NextException != null)
             {
                 Exception exception = NextException;

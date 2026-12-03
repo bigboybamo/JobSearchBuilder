@@ -158,6 +158,15 @@ namespace JobSearchBuilder.Services
                 new List<string> { selector, text ?? string.Empty }).ConfigureAwait(false);
         }
 
+        public async Task SelectAsync(string session, string selector, string option)
+        {
+            RequireSelector(selector);
+            if (string.IsNullOrWhiteSpace(option)) throw new ArgumentException("Option is required.", "option");
+
+            await RunPageCommandAsync("browser select", "select", session, null,
+                new List<string> { selector, option }).ConfigureAwait(false);
+        }
+
         public async Task<List<BrowserElementMatch>> FindByRoleAsync(string session, string role)
         {
             if (string.IsNullOrWhiteSpace(role)) throw new ArgumentException("Role is required.", "role");

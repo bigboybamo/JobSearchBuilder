@@ -32,6 +32,9 @@ namespace JobSearchBuilder.Interfaces
 
         Task TypeAsync(string session, string selector, string text);
 
+        /// <summary>Chooses an option in a native &lt;select&gt; element by its visible text.</summary>
+        Task SelectAsync(string session, string selector, string option);
+
         Task<List<BrowserElementMatch>> FindByRoleAsync(string session, string role);
 
         Task ClickAsync(string session, string selector);
