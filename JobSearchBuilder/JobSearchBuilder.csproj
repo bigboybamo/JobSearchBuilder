@@ -191,6 +191,8 @@
     <Compile Include="MainForm.Designer.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="Models\ApplicantFieldKeys.cs" />
+    <Compile Include="Models\ApplicantProfile.cs" />
     <Compile Include="Models\AtsSourceGroup.cs" />
     <Compile Include="Models\BrowserElementMatch.cs" />
     <Compile Include="Models\BrowserStatus.cs" />
@@ -214,6 +216,8 @@
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\AppLog.cs" />
+    <Compile Include="Services\ApplicantProfileStore.cs" />
+    <Compile Include="Services\ApplicantProfileValidator.cs" />
     <Compile Include="Services\AppSettingsLoader.cs" />
     <Compile Include="Services\FileAppLogger.cs" />
     <Compile Include="Services\FormSnapshotParser.cs" />
