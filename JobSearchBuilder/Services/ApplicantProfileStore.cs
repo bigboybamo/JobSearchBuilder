@@ -90,6 +90,7 @@ namespace JobSearchBuilder.Services
             profile.Phone = Clean(profile.Phone);
             profile.City = Clean(profile.City);
             profile.Country = Clean(profile.Country);
+            profile.Location = Clean(profile.Location);
             profile.LinkedInUrl = Clean(profile.LinkedInUrl);
             profile.GitHubUrl = Clean(profile.GitHubUrl);
             profile.PortfolioUrl = Clean(profile.PortfolioUrl);
@@ -97,6 +98,11 @@ namespace JobSearchBuilder.Services
             profile.CurrentTitle = Clean(profile.CurrentTitle);
             profile.WorkAuthorization = Clean(profile.WorkAuthorization);
             profile.RequiresSponsorship = Clean(profile.RequiresSponsorship);
+            profile.AuthorizedToWork = Clean(profile.AuthorizedToWork);
+            profile.Gender = Clean(profile.Gender);
+            profile.HispanicOrLatino = Clean(profile.HispanicOrLatino);
+            profile.VeteranStatus = Clean(profile.VeteranStatus);
+            profile.DisabilityStatus = Clean(profile.DisabilityStatus);
             profile.NoticePeriod = Clean(profile.NoticePeriod);
             profile.SalaryExpectation = Clean(profile.SalaryExpectation);
             profile.ResumePath = Clean(profile.ResumePath);

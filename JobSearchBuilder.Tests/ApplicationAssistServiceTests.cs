@@ -28,7 +28,7 @@ namespace JobSearchBuilder.Tests
         {
             _tempRoot = Path.Combine(Path.GetTempPath(), "JobSearchBuilderTests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(_tempRoot, "application_assist"));
-            File.WriteAllText(Path.Combine(_tempRoot, "application_assist", "v1.xml"), "<prompt><instructions>map fields</instructions></prompt>");
+            File.WriteAllText(Path.Combine(_tempRoot, "application_assist", "v2.xml"), "<prompt><instructions>map fields</instructions></prompt>");
             _resumePath = Path.Combine(_tempRoot, "cv.pdf");
             File.WriteAllText(_resumePath, "pdf");
 
@@ -307,7 +307,7 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
-        public async Task Prefill_ComboboxWithoutMatchingOption_SkipsWithoutClicking()
+        public async Task Prefill_ComboboxWithoutMatchingOption_SkipsWithoutClickingAnOption()
         {
             AddField("#sponsor", "Do you require sponsorship?", FormFieldType.Combobox, true);
             RespondWith("#sponsor", ApplicantFieldKeys.RequiresSponsorship, "");
@@ -315,8 +315,83 @@ namespace JobSearchBuilder.Tests
 
             ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
 
-            Assert.That(CallsOf("click"), Is.Empty);
+            // Only the dropdown itself is clicked (to open it); no option is chosen.
+            Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#sponsor" }));
             Assert.That(Outcome(result, "#sponsor").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+        }
+
+        [Test]
+        public async Task Prefill_YesNoCombobox_OpensListAndPicksOptionByMeaning()
+        {
+            _applicant.VeteranStatus = "No";
+            AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
+            RespondWith("#veteran_status", ApplicantFieldKeys.VeteranStatus, "");
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "vet-1", Text = "I identify as one or more of the classifications of protected veteran", Visible = true });
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "vet-2", Text = "I am not a protected veteran", Visible = true });
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "vet-3", Text = "I don't wish to answer", Visible = true });
+
+            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+
+            Assert.That(CallsOf("type"), Is.Empty, "Typing 'No' would filter out the right option.");
+            Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#veteran_status", "#vet-2" }));
+            Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
+        }
+
+        [Test]
+        public async Task Prefill_LocationCombobox_PicksOptionWithEveryWord()
+        {
+            _applicant.Location = "Lagos, Nigeria";
+            AddField("#candidate-location", "Location (City)", FormFieldType.Combobox, true);
+            RespondWith("#candidate-location", ApplicantFieldKeys.Location, "");
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "loc-1", Text = "Lagos, Portugal", Visible = true });
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "loc-2", Text = "Lagos, Lagos State, Nigeria", Visible = true });
+
+            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+
+            Assert.That(CallsOf("type").First().Value, Is.EqualTo("Lagos, Nigeria"));
+            Assert.That(CallsOf("click").Single().Selector, Is.EqualTo("#loc-2"));
+            Assert.That(Outcome(result, "#candidate-location").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
+        }
+
+        [Test]
+        public async Task Prefill_LocationComboboxNoMatch_RetriesWithCityButNeverPicksOtherCountry()
+        {
+            _applicant.Location = "Lagos, Nigeria";
+            AddField("#candidate-location", "Location (City)", FormFieldType.Combobox, true);
+            RespondWith("#candidate-location", ApplicantFieldKeys.Location, "");
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "loc-1", Text = "Lagos, Portugal", Visible = true });
+
+            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+
+            Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { "Lagos, Nigeria", "Lagos" }));
+            Assert.That(CallsOf("fill").Single().Value, Is.Empty, "The box is cleared before searching the city.");
+            Assert.That(CallsOf("click"), Is.Empty);
+            Assert.That(Outcome(result, "#candidate-location").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+        }
+
+        [Test]
+        public async Task Prefill_YesNoComboboxClickOpensNothing_TriesBlankSearchThenTypedValue()
+        {
+            _applicant.VeteranStatus = "No";
+            AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
+            RespondWith("#veteran_status", ApplicantFieldKeys.VeteranStatus, "");
+
+            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+
+            Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { " ", "No" }));
+            Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxOptionsLoadSlowly_WaitsThenSkips()
+        {
+            AddField("#country", "Country", FormFieldType.Combobox);
+            RespondWith("#country", ApplicantFieldKeys.Country, "");
+
+            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+
+            Assert.That(_delays, Has.Count.EqualTo(3));
+            Assert.That(Outcome(result, "#country").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
         }
 
         [Test]
@@ -469,6 +544,20 @@ namespace JobSearchBuilder.Tests
         public void MatchOption_Value_PicksWholeWordMatch(string value, string[] options, string expected)
         {
             Assert.That(ApplicationAssistService.MatchOption(options, value), Is.EqualTo(expected));
+        }
+
+        [TestCase("No", new[] { "I identify as one or more of the classifications of protected veteran", "I am not a protected veteran", "I don't wish to answer" }, "I am not a protected veteran")]
+        [TestCase("Yes", new[] { "I identify as one or more of the classifications of protected veteran", "I am not a protected veteran", "I don't wish to answer" }, "I identify as one or more of the classifications of protected veteran")]
+        [TestCase("Decline to self-identify", new[] { "I identify as one or more of the classifications of protected veteran", "I am not a protected veteran", "I don’t wish to answer" }, "I don’t wish to answer")]
+        [TestCase("No", new[] { "Yes, I have a disability (or previously had a disability)", "No, I do not have a disability and have not had one in the past", "I do not want to answer" }, "No, I do not have a disability and have not had one in the past")]
+        [TestCase("Decline to self-identify", new[] { "Yes", "No", "Decline To Self Identify" }, "Decline To Self Identify")]
+        [TestCase("Yes", new[] { "Select...", "Yes", "No" }, "Yes")]
+        [TestCase("Male", new[] { "Female", "Male", "Decline To Self Identify" }, "Male")]
+        [TestCase("Lagos, Nigeria", new[] { "Lagos, Portugal", "Lagos Island, Lagos State, Nigeria", "Lagos, Lagos State, Nigeria" }, "Lagos, Lagos State, Nigeria")]
+        [TestCase("Lagos, Nigeria", new[] { "Lagos, Portugal" }, null)]
+        public void MatchChoice_Value_PicksOptionByMeaning(string value, string[] options, string expected)
+        {
+            Assert.That(ApplicationAssistService.MatchChoice(options, value), Is.EqualTo(expected));
         }
     }
 }

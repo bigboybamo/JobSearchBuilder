@@ -18,6 +18,8 @@ namespace JobSearchBuilder.Services
     {
         private const string LogComponent = "OpenCli";
         private const int FindLimit = 200;
+        private const string HiddenPageMessage = "requires a visible browser page";
+        private const string CodeValueMismatch = "value_mismatch";
 
         private readonly ICommandRunner _runner;
         private readonly OpenCliSettings _settings;
@@ -154,8 +156,29 @@ namespace JobSearchBuilder.Services
         public async Task TypeAsync(string session, string selector, string text)
         {
             RequireSelector(selector);
-            await RunPageCommandAsync("browser type", "type", session, null,
-                new List<string> { selector, text ?? string.Empty }).ConfigureAwait(false);
+            try
+            {
+                await RunPageCommandAsync("browser type", "type", session, null,
+                    new List<string> { selector, text ?? string.Empty }).ConfigureAwait(false);
+            }
+            catch (OpenCliException ex)
+            {
+                if (!IsHiddenPageError(ex))
+                    throw;
+
+                // Edge is covered (usually by this app), so keystrokes cannot be sent. "fill"
+                // sets the value through the page and fires the same input event a search box
+                // listens to. Dropdowns may reformat the text, so a mismatch is not a failure.
+                try
+                {
+                    await FillAsync(session, selector, text).ConfigureAwait(false);
+                }
+                catch (OpenCliException fillError)
+                {
+                    if (!string.Equals(fillError.Code, CodeValueMismatch, StringComparison.OrdinalIgnoreCase))
+                        throw;
+                }
+            }
         }
 
         public async Task SelectAsync(string session, string selector, string option)
@@ -200,15 +223,88 @@ namespace JobSearchBuilder.Services
         public async Task ClickAsync(string session, string selector)
         {
             RequireSelector(selector);
-            await RunPageCommandAsync("browser click", "click", session, null,
-                new List<string> { selector }).ConfigureAwait(false);
+            try
+            {
+                await RunPageCommandAsync("browser click", "click", session, null,
+                    new List<string> { selector }).ConfigureAwait(false);
+            }
+            catch (OpenCliException ex)
+            {
+                if (!IsHiddenPageError(ex) || !CanDispatchTo(selector))
+                    throw;
+                await DispatchClickAsync(session, selector).ConfigureAwait(false);
+            }
         }
 
         public async Task CheckAsync(string session, string selector)
         {
             RequireSelector(selector);
-            await RunPageCommandAsync("browser check", "check", session, null,
-                new List<string> { selector }).ConfigureAwait(false);
+            try
+            {
+                await RunPageCommandAsync("browser check", "check", session, null,
+                    new List<string> { selector }).ConfigureAwait(false);
+            }
+            catch (OpenCliException ex)
+            {
+                if (!IsHiddenPageError(ex) || !CanDispatchTo(selector))
+                    throw;
+                await DispatchClickAsync(session, selector, onlyIfUnchecked: true).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// True when OpenCLI refused native mouse or keyboard input because the page is not
+        /// visible: the Edge window is minimised or covered (usually by this app).
+        /// </summary>
+        public static bool IsHiddenPageError(OpenCliException ex)
+        {
+            return ex != null && ex.Message.IndexOf(HiddenPageMessage, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Builds the fixed script that clicks one element with DOM events, which works while
+        /// the page is hidden. Only the selector varies, and it is embedded as a JSON string
+        /// literal, so it can never become code.
+        /// </summary>
+        public static string BuildDispatchClickScript(string selector, bool onlyIfUnchecked)
+        {
+            return "(() => {"
+                + " const el = document.querySelector(" + JsonConvert.SerializeObject(selector) + ");"
+                + " if (!el) return { clicked: false };"
+                + (onlyIfUnchecked ? " if (el.checked === true) return { clicked: true };" : string.Empty)
+                + " el.scrollIntoView({ block: 'center' });"
+                + " const r = el.getBoundingClientRect();"
+                + " const init = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1,"
+                + " clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };"
+                + " const up = Object.assign({}, init, { buttons: 0 });"
+                + " try { el.dispatchEvent(new PointerEvent('pointerdown', init)); } catch (e) {}"
+                + " el.dispatchEvent(new MouseEvent('mousedown', init));"
+                + " if (typeof el.focus === 'function') el.focus();"
+                + " try { el.dispatchEvent(new PointerEvent('pointerup', up)); } catch (e) {}"
+                + " el.dispatchEvent(new MouseEvent('mouseup', up));"
+                + " el.click();"
+                + " return { clicked: true };"
+                + " })()";
+        }
+
+        private async Task DispatchClickAsync(string session, string selector, bool onlyIfUnchecked = false)
+        {
+            JToken data = await RunPageCommandAsync("browser eval (dom click)", "eval", session, null,
+                new List<string> { BuildDispatchClickScript(selector, onlyIfUnchecked) }).ConfigureAwait(false);
+
+            if (!ReadBool(data as JObject ?? new JObject(), "clicked"))
+                throw new OpenCliException("selector_not_found", 0, "A field on the form could not be found. Read the page again and retry.");
+        }
+
+        /// <summary>Numeric refs only exist inside OpenCLI, so they cannot be clicked from page script.</summary>
+        private static bool CanDispatchTo(string selector)
+        {
+            foreach (char c in selector)
+            {
+                if (!char.IsDigit(c))
+                    return true;
+            }
+            return false;
         }
 
         public async Task UploadFileAsync(string session, string selector, string filePath)

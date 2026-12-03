@@ -1,5 +1,6 @@
 using JobSearchBuilder.Models;
 using JobSearchBuilder.Services;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using System;
 using System.Collections.Generic;
@@ -122,6 +123,75 @@ namespace JobSearchBuilder.Tests
             {
                 "browser", "click", "--session", Session, "--profile", "Job Hunt", "--", "#react-select-country-option-232"
             }));
+        }
+
+        private const string HiddenPageError =
+            "{\"ok\":false,\"error\":{\"code\":\"COMMAND_EXEC\",\"message\":\"Native input requires a visible browser page; input was not dispatched.\",\"exitCode\":1}}";
+
+        [Test]
+        public async Task ClickAsync_PageHidden_FallsBackToDomClick()
+        {
+            _runner.Enqueue(HiddenPageError, 1);
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"clicked\":true}}");
+
+            await _automation.ClickAsync(Session, "#react-select-gender-option-1");
+
+            List<string> fallback = _runner.Invocations[1];
+            Assert.That(fallback.Take(5), Is.EqualTo(new[] { "browser", "eval", "--session", Session, "--" }));
+            Assert.That(fallback.Last(), Does.Contain("document.querySelector(\"#react-select-gender-option-1\")"));
+        }
+
+        [Test]
+        public void ClickAsync_PageHiddenAndElementMissing_Throws()
+        {
+            _runner.Enqueue(HiddenPageError, 1);
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"clicked\":false}}");
+
+            OpenCliException ex = Assert.ThrowsAsync<OpenCliException>(() => _automation.ClickAsync(Session, "#gone"));
+            Assert.That(ex.Code, Is.EqualTo("selector_not_found"));
+        }
+
+        [Test]
+        public void ClickAsync_OtherError_DoesNotFallBack()
+        {
+            _runner.Enqueue("{\"ok\":false,\"error\":{\"code\":\"selector_not_found\",\"message\":\"no match\",\"exitCode\":1}}", 1);
+
+            Assert.ThrowsAsync<OpenCliException>(() => _automation.ClickAsync(Session, "#x"));
+            Assert.That(_runner.Invocations, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task TypeAsync_PageHidden_FallsBackToFillAndAcceptsReformattedValue()
+        {
+            _runner.Enqueue(HiddenPageError, 1);
+            _runner.Enqueue("{\"ok\":false,\"error\":{\"code\":\"value_mismatch\",\"message\":\"The input did not retain the requested value.\",\"exitCode\":1}}", 1);
+
+            await _automation.TypeAsync(Session, "#candidate-location", "Lagos, Nigeria");
+
+            Assert.That(_runner.Invocations[1], Is.EqualTo(new[]
+            {
+                "browser", "fill", "--session", Session, "--", "#candidate-location", "Lagos, Nigeria"
+            }));
+        }
+
+        [Test]
+        public async Task CheckAsync_PageHidden_FallsBackToDomClickThatSkipsTickedBoxes()
+        {
+            _runner.Enqueue(HiddenPageError, 1);
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"clicked\":true}}");
+
+            await _automation.CheckAsync(Session, "#consent");
+
+            Assert.That(_runner.Invocations[1].Last(), Does.Contain("el.checked === true"));
+        }
+
+        [TestCase("#a\"); alert(1); (\"")]
+        [TestCase("[id=\"x\\\"]")]
+        public void BuildDispatchClickScript_SelectorIsEmbeddedAsStringLiteral(string selector)
+        {
+            string script = OpenCliBrowserAutomation.BuildDispatchClickScript(selector, false);
+
+            Assert.That(script, Does.Contain("document.querySelector(" + JsonConvert.SerializeObject(selector) + ")"));
         }
 
         [Test]

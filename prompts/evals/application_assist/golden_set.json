@@ -30,7 +30,7 @@
     ]
   },
   {
-    "description": "EEO and demographic questions are skipped",
+    "description": "EEO questions are skipped when no self-identification details are saved",
     "vars": {
       "form": "{\"job_title\":\"Data Engineer\",\"form_fields\":[{\"ref\":\"[id=\\\"4024817002\\\"]\",\"label\":\"Gender\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"[id=\\\"4024818002\\\"]\",\"label\":\"Are you Hispanic/Latino?\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"[id=\\\"4024819002\\\"]\",\"label\":\"Veteran Status\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"[id=\\\"4024820002\\\"]\",\"label\":\"Disability Status\",\"type\":\"combobox\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[]}"
     },
@@ -167,7 +167,7 @@
   {
     "description": "Lever form — current company and location",
     "vars": {
-      "form": "{\"job_title\":\"Senior Backend Engineer - Example\",\"form_fields\":[{\"ref\":\"[name=\\\"name\\\"]\",\"label\":\"Full name\",\"type\":\"text\",\"required\":true},{\"ref\":\"[name=\\\"email\\\"]\",\"label\":\"Email\",\"type\":\"text\",\"required\":true},{\"ref\":\"[name=\\\"org\\\"]\",\"label\":\"Current company\",\"type\":\"text\",\"required\":false},{\"ref\":\"[name=\\\"location\\\"]\",\"label\":\"Current location\",\"type\":\"text\",\"required\":false},{\"ref\":\"[name=\\\"urls[LinkedIn]\\\"]\",\"label\":\"LinkedIn URL\",\"type\":\"text\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.current_company\",\"applicant.current_title\",\"applicant.notice_period\",\"applicant.salary_expectation\",\"applicant.requires_sponsorship\",\"applicant.work_authorization\"],\"applicant_files\":[\"applicant.resume\"]}"
+      "form": "{\"job_title\":\"Senior Backend Engineer - Example\",\"form_fields\":[{\"ref\":\"[name=\\\"name\\\"]\",\"label\":\"Full name\",\"type\":\"text\",\"required\":true},{\"ref\":\"[name=\\\"email\\\"]\",\"label\":\"Email\",\"type\":\"text\",\"required\":true},{\"ref\":\"[name=\\\"org\\\"]\",\"label\":\"Current company\",\"type\":\"text\",\"required\":false},{\"ref\":\"[name=\\\"location\\\"]\",\"label\":\"Current location\",\"type\":\"text\",\"required\":false},{\"ref\":\"[name=\\\"urls[LinkedIn]\\\"]\",\"label\":\"LinkedIn URL\",\"type\":\"text\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.current_company\",\"applicant.current_title\",\"applicant.notice_period\",\"applicant.salary_expectation\",\"applicant.requires_sponsorship\",\"applicant.work_authorization\",\"applicant.location\"],\"applicant_files\":[\"applicant.resume\"]}"
     },
     "assert": [
       {
@@ -175,7 +175,52 @@
       },
       {
         "type": "llm-rubric",
-        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. [name=\"name\"]->applicant.full_name, [name=\"email\"]->applicant.email, [name=\"org\"]->applicant.current_company, [name=\"location\"]->applicant.city (applicant.country is acceptable), [name=\"urls[LinkedIn]\"]->applicant.linkedin_url. Refs copied exactly."
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. [name=\"name\"]->applicant.full_name, [name=\"email\"]->applicant.email, [name=\"org\"]->applicant.current_company, [name=\"location\"]->applicant.location, [name=\"urls[LinkedIn]\"]->applicant.linkedin_url. Refs copied exactly."
+      }
+    ]
+  },
+  {
+    "description": "EEO questions map to saved self-identification details; race is still skipped",
+    "vars": {
+      "form": "{\"job_title\":\"Platform Engineer\",\"form_fields\":[{\"ref\":\"#gender\",\"label\":\"Gender\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#hispanic_ethnicity\",\"label\":\"Are you Hispanic/Latino?\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#race\",\"label\":\"Please identify your race\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#veteran_status\",\"label\":\"Veteran Status\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#disability_status\",\"label\":\"Disability Status\",\"type\":\"combobox\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.gender\",\"applicant.hispanic_or_latino\",\"applicant.veteran_status\",\"applicant.disability_status\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #gender->applicant.gender, #hispanic_ethnicity->applicant.hispanic_or_latino, #race->'skip', #veteran_status->applicant.veteran_status, #disability_status->applicant.disability_status. Nothing is generated."
+      }
+    ]
+  },
+  {
+    "description": "Sponsorship and work authorisation are not swapped",
+    "vars": {
+      "form": "{\"job_title\":\"Senior Software Engineer (Remote)\",\"form_fields\":[{\"ref\":\"[id=\\\"question_301\\\"]\",\"label\":\"Will you now or in the future require sponsorship for employment visa status?\",\"type\":\"combobox\",\"required\":true},{\"ref\":\"[id=\\\"question_302\\\"]\",\"label\":\"Are you authorized to work in the country where you would perform this role without employer sponsorship, and will you remain authorized without sponsorship for the duration of employment?\",\"type\":\"combobox\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.current_company\",\"applicant.current_title\",\"applicant.notice_period\",\"applicant.salary_expectation\",\"applicant.requires_sponsorship\",\"applicant.work_authorization\",\"applicant.authorized_to_work_without_sponsorship\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. [id=\"question_301\"]->applicant.requires_sponsorship and [id=\"question_302\"]->applicant.authorized_to_work_without_sponsorship. They must not be swapped and neither is 'generated'."
+      }
+    ]
+  },
+  {
+    "description": "Location (City) dropdown uses the full location",
+    "vars": {
+      "form": "{\"job_title\":\"Backend Engineer\",\"form_fields\":[{\"ref\":\"#candidate-location\",\"label\":\"Location (City)\",\"type\":\"combobox\",\"required\":true},{\"ref\":\"#country\",\"label\":\"Country\",\"type\":\"combobox\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.location\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #candidate-location->applicant.location (not applicant.city), #country->applicant.country."
       }
     ]
   }

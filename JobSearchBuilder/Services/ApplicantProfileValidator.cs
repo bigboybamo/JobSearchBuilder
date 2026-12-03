@@ -35,13 +35,16 @@ namespace JobSearchBuilder.Services
             CheckDocument(problems, "Resume", profile.ResumePath);
             CheckDocument(problems, "Cover letter", profile.CoverLetterPath);
 
-            string sponsorship = profile.RequiresSponsorship ?? string.Empty;
-            if (sponsorship.Length > 0
-                && !string.Equals(sponsorship, "Yes", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(sponsorship, "No", StringComparison.OrdinalIgnoreCase))
-            {
-                problems.Add("Requires sponsorship must be Yes, No, or left blank.");
-            }
+            CheckChoice(problems, "Requires sponsorship", profile.RequiresSponsorship,
+                ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.SponsorshipAskEachTime);
+            CheckChoice(problems, "Authorized to work without sponsorship", profile.AuthorizedToWork,
+                ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo);
+            CheckChoice(problems, "Hispanic or Latino", profile.HispanicOrLatino,
+                ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.ChoiceDecline);
+            CheckChoice(problems, "Veteran status", profile.VeteranStatus,
+                ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.ChoiceDecline);
+            CheckChoice(problems, "Disability status", profile.DisabilityStatus,
+                ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.ChoiceDecline);
 
             return problems;
         }
@@ -56,6 +59,21 @@ namespace JobSearchBuilder.Services
             if (string.IsNullOrWhiteSpace(profile.LastName)) missing.Add("Last name");
             if (string.IsNullOrWhiteSpace(profile.Email)) missing.Add("Email");
             return missing;
+        }
+
+        private static void CheckChoice(List<string> problems, string label, string value, params string[] allowed)
+        {
+            string trimmed = (value ?? string.Empty).Trim();
+            if (trimmed.Length == 0)
+                return;
+
+            foreach (string choice in allowed)
+            {
+                if (string.Equals(trimmed, choice, StringComparison.OrdinalIgnoreCase))
+                    return;
+            }
+
+            problems.Add(label + " must be " + string.Join(", ", allowed) + ", or left blank.");
         }
 
         private static bool LooksLikeEmail(string value)

@@ -293,6 +293,10 @@
       <Link>prompts\application_assist\v1.xml</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="..\prompts\application_assist\v2.xml">
+      <Link>prompts\application_assist\v2.xml</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="..\prompts\query_suggestions\v1.xml">
       <Link>prompts\query_suggestions\v1.xml</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

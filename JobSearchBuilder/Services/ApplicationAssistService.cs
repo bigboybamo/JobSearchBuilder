@@ -25,10 +25,12 @@ namespace JobSearchBuilder.Services
         public const string SessionName = "jobsearchbuilder";
 
         private const string PromptName = "application_assist";
-        private const string PromptVersion = "v1";
+        private const string PromptVersion = "v2";
         private const string LogComponent = "ApplyAssist";
         private const int FormReadRetries = 3;
         private const int FormReadRetryDelayMs = 1500;
+        private const int OptionReadRetries = 3;
+        private const int OptionReadRetryDelayMs = 700;
 
         private static readonly Regex CssIdentifier = new Regex(@"^[A-Za-z_][-A-Za-z0-9_]*$");
 
@@ -41,6 +43,19 @@ namespace JobSearchBuilder.Services
         {
             "yes", "y", "true", "1", "agree", "i agree", "accept", "i accept", "checked"
         };
+
+        private enum ChoiceKind { None, Yes, No, Decline }
+
+        // Checked in this order: "I don't wish to answer" is a decline, not a no.
+        private static readonly Regex DeclineOption = new Regex(
+            @"\b(decline|prefer not|rather not|choose not|do not wish|don't wish|not wish|do not want to|don't want to|not to (answer|disclose|say|self))",
+            RegexOptions.IgnoreCase);
+        private static readonly Regex NoOption = new Regex(
+            @"^\s*no\b|\b(i am|i'm|am) not\b|\b(do|does|did|will|would|have) not\b|\b(don't|doesn't|won't|haven't)\b",
+            RegexOptions.IgnoreCase);
+        private static readonly Regex YesOption = new Regex(
+            @"^\s*yes\b|\bi (am|have|identify|will|do|would)\b|\bi'm\b",
+            RegexOptions.IgnoreCase);
 
         private readonly ILlmProvider _provider;
         private readonly PromptLoader _promptLoader;
@@ -362,7 +377,7 @@ namespace JobSearchBuilder.Services
 
         private async Task ApplySelectAsync(FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
         {
-            string option = field.Options.Count > 0 ? MatchOption(field.Options, value) : value;
+            string option = field.Options.Count > 0 ? MatchChoice(field.Options, value) : value;
             if (option == null)
             {
                 SetOutcome(outcome, FieldOutcomeStatus.Skipped, "No option matched. Choose one yourself.");
@@ -375,14 +390,45 @@ namespace JobSearchBuilder.Services
 
         private async Task ApplyComboboxAsync(FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
         {
-            // Searchable dropdowns: type to filter, then click the best visible suggestion.
-            await _browser.TypeAsync(SessionName, field.Selector, value).ConfigureAwait(false);
-            List<BrowserElementMatch> options = (await _browser.FindByRoleAsync(SessionName, "option").ConfigureAwait(false))
-                .Where(o => o.Visible && !o.Id.StartsWith("iti-", StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            BrowserElementMatch best = null;
 
-            string bestText = MatchOption(options.Select(o => o.Text), value);
-            BrowserElementMatch best = bestText == null ? null : options.First(o => o.Text == bestText);
+            if (ClassifyValue(value) != ChoiceKind.None)
+            {
+                // Yes/No/Decline answers are worded differently on every form ("I am not a
+                // protected veteran"), so open the whole list rather than typing a filter that
+                // would hide the right option.
+                await _browser.ClickAsync(SessionName, field.Selector).ConfigureAwait(false);
+                List<BrowserElementMatch> options = await ReadVisibleOptionsAsync().ConfigureAwait(false);
+
+                if (options.Count == 0)
+                {
+                    // A click sent while Edge is covered may not open the list. A blank search
+                    // (one space, which searchable dropdowns trim away) opens it with every option.
+                    await _browser.TypeAsync(SessionName, field.Selector, " ").ConfigureAwait(false);
+                    options = await ReadVisibleOptionsAsync().ConfigureAwait(false);
+                }
+
+                best = PickOption(options, value);
+            }
+
+            if (best == null)
+            {
+                // Searchable dropdowns: type to filter, then click the best visible suggestion.
+                await _browser.TypeAsync(SessionName, field.Selector, value).ConfigureAwait(false);
+                best = PickOption(await ReadVisibleOptionsAsync().ConfigureAwait(false), value);
+            }
+
+            int comma = value.IndexOf(',');
+            if (best == null && comma > 0)
+            {
+                // Location search boxes often list "Lagos, Lagos State, Nigeria" for "Lagos" but
+                // nothing for "Lagos, Nigeria". Search the first part, but still require every
+                // word of the full value so "Lagos, Portugal" is never picked.
+                await _browser.FillAsync(SessionName, field.Selector, string.Empty).ConfigureAwait(false);
+                await _browser.TypeAsync(SessionName, field.Selector, value.Substring(0, comma).Trim()).ConfigureAwait(false);
+                best = PickOption(await ReadVisibleOptionsAsync().ConfigureAwait(false), value);
+            }
+
             if (best == null)
             {
                 SetOutcome(outcome, FieldOutcomeStatus.Skipped, "No option matched. Choose one yourself.");
@@ -393,10 +439,83 @@ namespace JobSearchBuilder.Services
             SetOutcome(outcome, success, string.Empty);
         }
 
+        /// <summary>Visible dropdown options, waiting briefly for options that load as you type.</summary>
+        private async Task<List<BrowserElementMatch>> ReadVisibleOptionsAsync()
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                List<BrowserElementMatch> options = (await _browser.FindByRoleAsync(SessionName, "option").ConfigureAwait(false))
+                    .Where(o => o.Visible && !(o.Id ?? string.Empty).StartsWith("iti-", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (options.Count > 0 || attempt >= OptionReadRetries)
+                    return options;
+
+                await _delay(OptionReadRetryDelayMs).ConfigureAwait(false);
+            }
+        }
+
+        private static BrowserElementMatch PickOption(List<BrowserElementMatch> options, string value)
+        {
+            string text = MatchChoice(options.Select(o => o.Text), value);
+            return text == null ? null : options.First(o => o.Text == text);
+        }
+
+        /// <summary>
+        /// Picks the option for a saved answer. Yes, No and "Decline to self-identify" match
+        /// options by meaning ("No" picks "I am not a protected veteran", "Decline" picks
+        /// "I don't wish to answer"); anything else falls back to <see cref="MatchOption"/>.
+        /// </summary>
+        public static string MatchChoice(IEnumerable<string> options, string value)
+        {
+            if (options == null)
+                return null;
+
+            List<string> list = options.Where(o => !string.IsNullOrWhiteSpace(o)).ToList();
+            ChoiceKind wanted = ClassifyValue(value);
+            if (wanted != ChoiceKind.None)
+            {
+                string byMeaning = list.FirstOrDefault(o => ClassifyOption(o) == wanted);
+                if (byMeaning != null)
+                    return byMeaning;
+            }
+
+            return MatchOption(list, value);
+        }
+
+        private static ChoiceKind ClassifyValue(string value)
+        {
+            string text = (value ?? string.Empty).Trim();
+            if (text.Equals("yes", StringComparison.OrdinalIgnoreCase) || text.Equals("y", StringComparison.OrdinalIgnoreCase)
+                || text.Equals("true", StringComparison.OrdinalIgnoreCase))
+                return ChoiceKind.Yes;
+            if (text.Equals("no", StringComparison.OrdinalIgnoreCase) || text.Equals("n", StringComparison.OrdinalIgnoreCase)
+                || text.Equals("false", StringComparison.OrdinalIgnoreCase))
+                return ChoiceKind.No;
+            if (text.Length > 0 && DeclineOption.IsMatch(NormalizeApostrophes(text)))
+                return ChoiceKind.Decline;
+            return ChoiceKind.None;
+        }
+
+        private static ChoiceKind ClassifyOption(string option)
+        {
+            string text = NormalizeApostrophes(option ?? string.Empty);
+            if (DeclineOption.IsMatch(text)) return ChoiceKind.Decline;
+            if (NoOption.IsMatch(text)) return ChoiceKind.No;
+            if (YesOption.IsMatch(text)) return ChoiceKind.Yes;
+            return ChoiceKind.None;
+        }
+
+        private static string NormalizeApostrophes(string text)
+        {
+            return text.Replace('\u2019', '\'').Replace('\u2018', '\'');
+        }
+
         /// <summary>
         /// Picks the option that best matches a value: exact text first, then an option that
         /// starts with the value as a whole word ("No" matches "No, I don't" but not "Not sure"),
-        /// then one that contains it as a whole word. Returns null when nothing matches.
+        /// then one that contains it as a whole word, then the shortest option containing every
+        /// word of the value ("Lagos, Nigeria" matches "Lagos, Lagos State, Nigeria").
+        /// Returns null when nothing matches.
         /// </summary>
         public static string MatchOption(IEnumerable<string> options, string value)
         {
@@ -415,8 +534,23 @@ namespace JobSearchBuilder.Services
             if (prefix != null)
                 return prefix;
 
-            Regex containsWord = new Regex(@"(?<![\p{L}\p{N}])" + Regex.Escape(wanted) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase);
-            return list.FirstOrDefault(o => containsWord.IsMatch(o));
+            string contains = list.FirstOrDefault(o => ContainsWord(o, wanted));
+            if (contains != null)
+                return contains;
+
+            string[] words = Regex.Split(wanted, @"[^\p{L}\p{N}]+").Where(w => w.Length > 0).ToArray();
+            if (words.Length < 2)
+                return null;
+
+            return list
+                .Where(o => words.All(w => ContainsWord(o, w)))
+                .OrderBy(o => o.Length)
+                .FirstOrDefault();
+        }
+
+        private static bool ContainsWord(string text, string word)
+        {
+            return Regex.IsMatch(text, @"(?<![\p{L}\p{N}])" + Regex.Escape(word) + @"(?![\p{L}\p{N}])", RegexOptions.IgnoreCase);
         }
 
         private static bool IsResumeLabel(string label)

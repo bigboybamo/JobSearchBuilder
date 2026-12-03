@@ -1,5 +1,18 @@
 # application_assist Prompt Changelog
 
+## v2 — Location, sponsorship polarity, self-identification (2026-12-03)
+
+**Why:** testing v1 on real Greenhouse forms showed three gaps:
+1. Location dropdowns ("Location (City)") need "Lagos, Nigeria", not the city or country alone. New detail `applicant.location` (falls back to "City, Country" in the app).
+2. Sponsorship comes in two opposite forms: "Will you now or in the future require sponsorship?" (`applicant.requires_sponsorship`) and "Are you authorized to work ... without employer sponsorship?" (new `applicant.authorized_to_work_without_sponsorship`). v2 names both with examples and tells the model never to swap them, and to skip a question that asks both at once.
+3. The standard US EEO questions (gender, Hispanic or Latino, veteran status, disability) were always skipped. v2 maps them to new details (`applicant.gender`, `applicant.hispanic_or_latino`, `applicant.veteran_status`, `applicant.disability_status`) only when the user has saved them; race/ethnicity beyond the Hispanic question, sexual orientation, transgender identity and age are still skipped.
+
+The model still sees only detail names. The app matches Yes/No/Decline answers to each form's own option wording locally (`ApplicationAssistService.MatchChoice`).
+
+**Eval:** golden set updated (EEO with and without saved details, sponsorship polarity, location). Pending the required Promptfoo run (`promptfoo eval --config application_assist/eval.yaml` from `prompts/`).
+
+**v2 is the active prompt.** Changing it invalidates the cached system block once; later calls cache as before.
+
 ## v1 — Initial field mapping (2026-12-03)
 
 First version, for issue #55 (Apply to Current Tab).
@@ -16,4 +29,4 @@ First version, for issue #55 (Apply to Current Tab).
 
 **Eval results:** Pending the required Promptfoo run (`promptfoo eval --config application_assist/eval.yaml` from `prompts/`).
 
-**v1 is the active prompt.**
+**Superseded by v2.**

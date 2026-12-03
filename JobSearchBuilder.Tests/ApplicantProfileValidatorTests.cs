@@ -115,6 +115,39 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
+        public void Validate_SponsorshipAskEachTimeAndSelfIdentificationChoices_AreAccepted()
+        {
+            ApplicantProfile profile = new ApplicantProfile
+            {
+                RequiresSponsorship = ApplicantProfile.SponsorshipAskEachTime,
+                AuthorizedToWork = "yes",
+                HispanicOrLatino = "No",
+                VeteranStatus = ApplicantProfile.ChoiceDecline,
+                DisabilityStatus = "No",
+                Gender = "Prefer to describe"
+            };
+
+            Assert.That(ApplicantProfileValidator.Validate(profile), Is.Empty);
+        }
+
+        [Test]
+        public void Validate_InvalidSelfIdentificationChoices_ReportProblems()
+        {
+            ApplicantProfile profile = new ApplicantProfile
+            {
+                AuthorizedToWork = ApplicantProfile.ChoiceDecline,
+                VeteranStatus = "Maybe",
+                DisabilityStatus = "Sometimes"
+            };
+
+            List<string> problems = ApplicantProfileValidator.Validate(profile);
+
+            Assert.That(problems, Has.Some.Contains("Authorized to work"));
+            Assert.That(problems, Has.Some.Contains("Veteran status"));
+            Assert.That(problems, Has.Some.Contains("Disability status"));
+        }
+
+        [Test]
         public void GetMissingForApplying_EmptyProfile_ListsNameAndEmail()
         {
             List<string> missing = ApplicantProfileValidator.GetMissingForApplying(new ApplicantProfile());

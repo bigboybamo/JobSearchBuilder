@@ -10,12 +10,26 @@ namespace JobSearchBuilder.Models
     /// </summary>
     public class ApplicantProfile
     {
+        public const string ChoiceYes = "Yes";
+        public const string ChoiceNo = "No";
+        public const string ChoiceDecline = "Decline to self-identify";
+
+        /// <summary>Sponsorship setting meaning "ask me before filling each application".</summary>
+        public const string SponsorshipAskEachTime = "Ask each time";
+
         public string FirstName { get; set; }
         public string LastName { get; set; }
         public string Email { get; set; }
         public string Phone { get; set; }
         public string City { get; set; }
         public string Country { get; set; }
+
+        /// <summary>
+        /// Location as dropdowns list it, e.g. "Lagos, Nigeria". When empty, city and country
+        /// are combined instead.
+        /// </summary>
+        public string Location { get; set; }
+
         public string LinkedInUrl { get; set; }
         public string GitHubUrl { get; set; }
         public string PortfolioUrl { get; set; }
@@ -23,8 +37,26 @@ namespace JobSearchBuilder.Models
         public string CurrentTitle { get; set; }
         public string WorkAuthorization { get; set; }
 
-        /// <summary>"Yes", "No", or empty when not set.</summary>
+        /// <summary>"Yes", "No", <see cref="SponsorshipAskEachTime"/>, or empty when not set.</summary>
         public string RequiresSponsorship { get; set; }
+
+        /// <summary>
+        /// Answer to "Are you authorized to work in the country of this role without sponsorship?":
+        /// "Yes", "No", or empty when not set.
+        /// </summary>
+        public string AuthorizedToWork { get; set; }
+
+        /// <summary>Voluntary self-identification (US EEO). Free text, e.g. "Male", or <see cref="ChoiceDecline"/>.</summary>
+        public string Gender { get; set; }
+
+        /// <summary>"Yes", "No", <see cref="ChoiceDecline"/>, or empty when not set.</summary>
+        public string HispanicOrLatino { get; set; }
+
+        /// <summary>"Yes" (protected veteran), "No", <see cref="ChoiceDecline"/>, or empty when not set.</summary>
+        public string VeteranStatus { get; set; }
+
+        /// <summary>"Yes", "No", <see cref="ChoiceDecline"/>, or empty when not set.</summary>
+        public string DisabilityStatus { get; set; }
 
         public string NoticePeriod { get; set; }
         public string SalaryExpectation { get; set; }
@@ -45,6 +77,7 @@ namespace JobSearchBuilder.Models
             Phone = string.Empty;
             City = string.Empty;
             Country = string.Empty;
+            Location = string.Empty;
             LinkedInUrl = string.Empty;
             GitHubUrl = string.Empty;
             PortfolioUrl = string.Empty;
@@ -52,6 +85,11 @@ namespace JobSearchBuilder.Models
             CurrentTitle = string.Empty;
             WorkAuthorization = string.Empty;
             RequiresSponsorship = string.Empty;
+            AuthorizedToWork = string.Empty;
+            Gender = string.Empty;
+            HispanicOrLatino = string.Empty;
+            VeteranStatus = string.Empty;
+            DisabilityStatus = string.Empty;
             NoticePeriod = string.Empty;
             SalaryExpectation = string.Empty;
             ResumePath = string.Empty;
@@ -63,6 +101,25 @@ namespace JobSearchBuilder.Models
         public string FullName
         {
             get { return ((FirstName ?? string.Empty).Trim() + " " + (LastName ?? string.Empty).Trim()).Trim(); }
+        }
+
+        /// <summary>The saved location, or "City, Country" when no location is saved.</summary>
+        public string GetEffectiveLocation()
+        {
+            if (!string.IsNullOrWhiteSpace(Location))
+                return Location.Trim();
+
+            string city = (City ?? string.Empty).Trim();
+            string country = (Country ?? string.Empty).Trim();
+            if (city.Length > 0 && country.Length > 0)
+                return city + ", " + country;
+            return city.Length > 0 ? city : country;
+        }
+
+        /// <summary>True when the user wants to be asked about sponsorship for each application.</summary>
+        public bool AsksSponsorshipEachTime()
+        {
+            return string.Equals((RequiresSponsorship ?? string.Empty).Trim(), SponsorshipAskEachTime, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -80,13 +137,21 @@ namespace JobSearchBuilder.Models
             Add(values, ApplicantFieldKeys.Phone, Phone);
             Add(values, ApplicantFieldKeys.City, City);
             Add(values, ApplicantFieldKeys.Country, Country);
+            Add(values, ApplicantFieldKeys.Location, GetEffectiveLocation());
             Add(values, ApplicantFieldKeys.LinkedInUrl, LinkedInUrl);
             Add(values, ApplicantFieldKeys.GitHubUrl, GitHubUrl);
             Add(values, ApplicantFieldKeys.PortfolioUrl, PortfolioUrl);
             Add(values, ApplicantFieldKeys.CurrentCompany, CurrentCompany);
             Add(values, ApplicantFieldKeys.CurrentTitle, CurrentTitle);
             Add(values, ApplicantFieldKeys.WorkAuthorization, WorkAuthorization);
-            Add(values, ApplicantFieldKeys.RequiresSponsorship, RequiresSponsorship);
+            // "Ask each time" is resolved before filling; it is never typed into a form.
+            if (!AsksSponsorshipEachTime())
+                Add(values, ApplicantFieldKeys.RequiresSponsorship, RequiresSponsorship);
+            Add(values, ApplicantFieldKeys.AuthorizedToWork, AuthorizedToWork);
+            Add(values, ApplicantFieldKeys.Gender, Gender);
+            Add(values, ApplicantFieldKeys.HispanicOrLatino, HispanicOrLatino);
+            Add(values, ApplicantFieldKeys.VeteranStatus, VeteranStatus);
+            Add(values, ApplicantFieldKeys.DisabilityStatus, DisabilityStatus);
             Add(values, ApplicantFieldKeys.NoticePeriod, NoticePeriod);
             Add(values, ApplicantFieldKeys.SalaryExpectation, SalaryExpectation);
 

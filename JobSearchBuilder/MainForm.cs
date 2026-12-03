@@ -1323,6 +1323,18 @@ namespace JobSearchBuilder
                 return;
             }
 
+            if (applicant.AsksSponsorshipEachTime())
+            {
+                // Answered per job and used for this fill only; the saved setting stays "Ask each time".
+                DialogResult sponsorship = MessageBox.Show(
+                    "Will you need visa sponsorship for the job you are about to fill?\r\n\r\n"
+                    + "Yes or No answers \"require sponsorship\" questions on this form. Cancel stops.",
+                    title, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (sponsorship == DialogResult.Cancel)
+                    return;
+                applicant.RequiresSponsorship = sponsorship == DialogResult.Yes ? ApplicantProfile.ChoiceYes : ApplicantProfile.ChoiceNo;
+            }
+
             OpenCliBrowserAutomation browser;
             try
             {
@@ -2517,7 +2529,7 @@ namespace JobSearchBuilder
                     ColumnCount = 2,
                     Padding = new Padding(12, 4, 24, 12)
                 };
-                table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200));
                 table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
                 int row = 0;
@@ -2581,6 +2593,7 @@ namespace JobSearchBuilder
                 TextBox txtPhone = textField(source.Phone);
                 TextBox txtCity = textField(source.City);
                 TextBox txtCountry = textField(source.Country);
+                TextBox txtLocation = textField(source.Location);
                 TextBox txtLinkedIn = textField(source.LinkedInUrl);
                 TextBox txtGitHub = textField(source.GitHubUrl);
                 TextBox txtPortfolio = textField(source.PortfolioUrl);
@@ -2592,10 +2605,37 @@ namespace JobSearchBuilder
                 TextBox txtResume = textField(source.ResumePath);
                 TextBox txtCoverLetter = textField(source.CoverLetterPath);
 
-                ComboBox cboSponsorship = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                cboSponsorship.Items.AddRange(new object[] { "(not set)", "Yes", "No" });
-                int sponsorshipIndex = cboSponsorship.Items.IndexOf(source.RequiresSponsorship ?? string.Empty);
-                cboSponsorship.SelectedIndex = sponsorshipIndex > 0 ? sponsorshipIndex : 0;
+                const string notSet = "(not set)";
+                Func<string, object[], ComboBox> choiceField = (value, choices) =>
+                {
+                    ComboBox combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+                    combo.Items.Add(notSet);
+                    combo.Items.AddRange(choices);
+                    int index = -1;
+                    for (int i = 1; i < combo.Items.Count; i++)
+                    {
+                        if (string.Equals(combo.Items[i].ToString(), (value ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase))
+                            index = i;
+                    }
+                    combo.SelectedIndex = index > 0 ? index : 0;
+                    return combo;
+                };
+                Func<ComboBox, string> choiceValue = combo =>
+                    combo.SelectedIndex > 0 ? combo.SelectedItem.ToString() : string.Empty;
+
+                object[] yesNo = { ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo };
+                object[] yesNoDecline = { ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.ChoiceDecline };
+
+                ComboBox cboSponsorship = choiceField(source.RequiresSponsorship,
+                    new object[] { ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.SponsorshipAskEachTime });
+                ComboBox cboAuthorized = choiceField(source.AuthorizedToWork, yesNo);
+                ComboBox cboHispanic = choiceField(source.HispanicOrLatino, yesNoDecline);
+                ComboBox cboVeteran = choiceField(source.VeteranStatus, yesNoDecline);
+                ComboBox cboDisability = choiceField(source.DisabilityStatus, yesNoDecline);
+
+                // Editable: forms word gender options differently, and the user may prefer their own term.
+                ComboBox cboGender = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Text = source.Gender ?? string.Empty };
+                cboGender.Items.AddRange(new object[] { "Male", "Female", "Non-binary", ApplicantProfile.ChoiceDecline });
 
                 TextBox txtSummary = new TextBox
                 {
@@ -2629,6 +2669,7 @@ namespace JobSearchBuilder
                 addRow("Phone", txtPhone);
                 addRow("City", txtCity);
                 addRow("Country", txtCountry);
+                addRow("Location (dropdowns)", txtLocation);
 
                 addHeader("Links");
                 addRow("LinkedIn URL", txtLinkedIn);
@@ -2640,8 +2681,15 @@ namespace JobSearchBuilder
                 addRow("Current title", txtTitle);
                 addRow("Work authorisation", txtWorkAuthorization);
                 addRow("Requires sponsorship", cboSponsorship);
+                addRow("Authorized without sponsorship", cboAuthorized);
                 addRow("Notice period", txtNoticePeriod);
                 addRow("Salary expectation", txtSalary);
+
+                addHeader("Voluntary self-identification (US forms)");
+                addRow("Gender", cboGender);
+                addRow("Hispanic or Latino", cboHispanic);
+                addRow("Protected veteran", cboVeteran);
+                addRow("Disability", cboDisability);
 
                 addHeader("Documents");
                 addRow("Resume / CV", withBrowse(txtResume));
@@ -2680,13 +2728,19 @@ namespace JobSearchBuilder
                         Phone = txtPhone.Text,
                         City = txtCity.Text,
                         Country = txtCountry.Text,
+                        Location = txtLocation.Text,
                         LinkedInUrl = txtLinkedIn.Text,
                         GitHubUrl = txtGitHub.Text,
                         PortfolioUrl = txtPortfolio.Text,
                         CurrentCompany = txtCompany.Text,
                         CurrentTitle = txtTitle.Text,
                         WorkAuthorization = txtWorkAuthorization.Text,
-                        RequiresSponsorship = cboSponsorship.SelectedIndex > 0 ? cboSponsorship.SelectedItem.ToString() : string.Empty,
+                        RequiresSponsorship = choiceValue(cboSponsorship),
+                        AuthorizedToWork = choiceValue(cboAuthorized),
+                        Gender = cboGender.Text,
+                        HispanicOrLatino = choiceValue(cboHispanic),
+                        VeteranStatus = choiceValue(cboVeteran),
+                        DisabilityStatus = choiceValue(cboDisability),
                         NoticePeriod = txtNoticePeriod.Text,
                         SalaryExpectation = txtSalary.Text,
                         ResumePath = txtResume.Text,

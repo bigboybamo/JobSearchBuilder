@@ -71,5 +71,46 @@ namespace JobSearchBuilder.Tests
             Assert.That(files[ApplicantFieldKeys.Resume], Is.EqualTo("C:\\cv.pdf"));
             Assert.That(files.ContainsKey(ApplicantFieldKeys.CoverLetter), Is.False);
         }
+
+        [TestCase("Lagos, Nigeria", "Lagos", "Nigeria", "Lagos, Nigeria")]
+        [TestCase("", "Lagos", "Nigeria", "Lagos, Nigeria")]
+        [TestCase("", "Lagos", "", "Lagos")]
+        [TestCase("", "", "Nigeria", "Nigeria")]
+        public void GetFieldValues_Location_UsesSavedLocationOrCityAndCountry(string location, string city, string country, string expected)
+        {
+            ApplicantProfile profile = new ApplicantProfile { Location = location, City = city, Country = country };
+
+            Assert.That(profile.GetFieldValues()[ApplicantFieldKeys.Location], Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void GetFieldValues_SponsorshipAskEachTime_IsNeverFilled()
+        {
+            ApplicantProfile profile = new ApplicantProfile { RequiresSponsorship = ApplicantProfile.SponsorshipAskEachTime };
+
+            Assert.That(profile.AsksSponsorshipEachTime(), Is.True);
+            Assert.That(profile.GetFieldValues().ContainsKey(ApplicantFieldKeys.RequiresSponsorship), Is.False);
+        }
+
+        [Test]
+        public void GetFieldValues_AuthorizationAndSelfIdentification_KeyedByFieldKey()
+        {
+            ApplicantProfile profile = new ApplicantProfile
+            {
+                AuthorizedToWork = "Yes",
+                Gender = "Male",
+                HispanicOrLatino = "No",
+                VeteranStatus = "No",
+                DisabilityStatus = ApplicantProfile.ChoiceDecline
+            };
+
+            Dictionary<string, string> values = profile.GetFieldValues();
+
+            Assert.That(values[ApplicantFieldKeys.AuthorizedToWork], Is.EqualTo("Yes"));
+            Assert.That(values[ApplicantFieldKeys.Gender], Is.EqualTo("Male"));
+            Assert.That(values[ApplicantFieldKeys.HispanicOrLatino], Is.EqualTo("No"));
+            Assert.That(values[ApplicantFieldKeys.VeteranStatus], Is.EqualTo("No"));
+            Assert.That(values[ApplicantFieldKeys.DisabilityStatus], Is.EqualTo(ApplicantProfile.ChoiceDecline));
+        }
     }
 }
