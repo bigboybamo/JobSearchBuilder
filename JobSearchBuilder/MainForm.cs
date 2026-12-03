@@ -39,6 +39,7 @@ namespace JobSearchBuilder
         private bool _activeSuggIsExclude;
         private Panel _pnlReviewResult;
         private Button _btnReviewQuery;
+        private Button _btnApplyCurrentTab;
         private Button _btnDescribeRole;
         private Button _btnBulkDescribe;
         private Button _btnCopyFrom;
@@ -288,6 +289,7 @@ namespace JobSearchBuilder
 
             AddReviewQueryPanel();
             AddReviewQueryButton();
+            AddApplyCurrentTabButton();
 
             InitializeSectionLayout();
         }
@@ -741,6 +743,23 @@ namespace JobSearchBuilder
             flpPreviewButtons.Controls.Add(_btnReviewQuery);
         }
 
+        private void AddApplyCurrentTabButton()
+        {
+            _btnApplyCurrentTab = new Button
+            {
+                Text = "Apply to Current Tab",
+                BackColor = Color.FromArgb(37, 99, 235),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Size = new Size(160, 28),
+                Margin = new Padding(0, 0, 6, 0)
+            };
+            _btnApplyCurrentTab.Click += btnApplyCurrentTab_Click;
+            flpPreviewButtons.Controls.Add(_btnApplyCurrentTab);
+        }
+
         private async void LoadCountriesAsync()
         {
             AppLog.Info("Countries", "LoadCountries", "Started.");
@@ -1168,11 +1187,20 @@ namespace JobSearchBuilder
             if (_lastQueryResult == null || string.IsNullOrWhiteSpace(_lastQueryResult.GoogleSearchUrl))
                 return;
 
-            Process.Start(new ProcessStartInfo
+            string edgeProfile = _config.OpenCli.EdgeProfileDirectory;
+            try
             {
-                FileName = _lastQueryResult.GoogleSearchUrl,
-                UseShellExecute = true
-            });
+                Process.Start(BrowserLauncher.CreateStartInfo(_lastQueryResult.GoogleSearchUrl, edgeProfile));
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (string.IsNullOrWhiteSpace(edgeProfile))
+                    throw;
+
+                // Edge could not be started with the configured profile; use the default browser instead.
+                AppLog.Warning("Browser", "OpenInGoogle", "Could not start Edge with the configured profile.", ex);
+                Process.Start(BrowserLauncher.CreateStartInfo(_lastQueryResult.GoogleSearchUrl, null));
+            }
         }
 
         private void btnCopyQuery_Click(object sender, EventArgs e)
@@ -1257,6 +1285,94 @@ namespace JobSearchBuilder
                 AppLog.Error("Applicant", "Save", "Could not save applicant details (" + ex.GetType().Name + ").");
                 MessageBox.Show("Could not save your details.\r\n\r\n" + ex.Message, "My Details",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async void btnApplyCurrentTab_Click(object sender, EventArgs e)
+        {
+            const string title = "Apply to Current Tab";
+
+            if (_provider == null)
+            {
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Skipped: AI provider is unavailable.");
+                MessageBox.Show("AI provider is unavailable. Check your provider settings and API key.", title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            ApplicantProfile applicant;
+            try
+            {
+                applicant = _applicantStore.Load();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Applicant", "Load", "Could not load applicant details (" + ex.GetType().Name + ").");
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            List<string> missing = ApplicantProfileValidator.GetMissingForApplying(applicant);
+            if (missing.Count > 0)
+            {
+                DialogResult openDetails = MessageBox.Show(
+                    "Add your " + string.Join(", ", missing) + " in My Details before filling an application.\r\n\r\nOpen My Details now?",
+                    title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (openDetails == DialogResult.Yes)
+                    btnMyDetails_Click(sender, EventArgs.Empty);
+                return;
+            }
+
+            OpenCliBrowserAutomation browser;
+            try
+            {
+                browser = OpenCliBrowserAutomation.Create(_config.OpenCli);
+            }
+            catch (OpenCliException ex)
+            {
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "OpenCLI unavailable. Code: " + ex.Code + ".");
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string originalText = _btnApplyCurrentTab.Text;
+            _btnApplyCurrentTab.Enabled = false;
+            _btnApplyCurrentTab.Text = "Filling...";
+            Cursor previousCursor = Cursor.Current;
+            Cursor.Current = Cursors.WaitCursor;
+
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            AppLog.Info("ApplyAssist", "ApplyCurrentTab", "Started. Provider: " + DescribeProvider(_provider));
+
+            try
+            {
+                ApplicationAssistService service = new ApplicationAssistService(_provider, _promptLoader, browser);
+                ApplicationAssistResult result = await service.PrefillCurrentTabAsync(applicant);
+                ShowApplyResultDialog(result);
+            }
+            catch (OpenCliException ex)
+            {
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Failed after " + stopwatch.ElapsedMilliseconds
+                    + " ms. OpenCLI code: " + ex.Code + ", exit code: " + ex.ExitCode + ".");
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Expected stops (no job tab, wrong tab, no form, missing details) carry a user-facing message.
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Stopped after " + stopwatch.ElapsedMilliseconds + " ms: " + ex.Message);
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("ApplyAssist", "ApplyCurrentTab", "Failed after " + stopwatch.ElapsedMilliseconds + " ms.", ex);
+                MessageBox.Show("Could not fill the application.\r\n\r\n" + ex.Message, title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor.Current = previousCursor;
+                _btnApplyCurrentTab.Text = originalText;
+                _btnApplyCurrentTab.Enabled = true;
             }
         }
 
@@ -2615,6 +2731,128 @@ namespace JobSearchBuilder
                     return null;
 
                 return result;
+            }
+        }
+
+        private void ShowApplyResultDialog(ApplicationAssistResult result)
+        {
+            ApplicationAssistResult outcome = result ?? new ApplicationAssistResult();
+
+            using (Form dialog = new Form())
+            {
+                dialog.Text = "Application pre-filled - review before submitting";
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.FormBorderStyle = FormBorderStyle.Sizable;
+                dialog.MinimizeBox = false;
+                dialog.Size = new Size(720, 560);
+                dialog.MinimumSize = new Size(520, 360);
+                dialog.Font = new Font("Segoe UI", 9f);
+
+                FlowLayoutPanel header = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    FlowDirection = FlowDirection.TopDown,
+                    WrapContents = false,
+                    Padding = new Padding(12, 10, 12, 6)
+                };
+
+                header.Controls.Add(new Label
+                {
+                    Text = string.IsNullOrWhiteSpace(outcome.JobTitle) ? outcome.Platform : outcome.JobTitle,
+                    AutoSize = true,
+                    MaximumSize = new Size(680, 0),
+                    Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(30, 30, 50)
+                });
+
+                header.Controls.Add(new Label
+                {
+                    Text = outcome.Platform + " - "
+                         + outcome.Count(FieldOutcomeStatus.Filled) + " filled, "
+                         + outcome.Count(FieldOutcomeStatus.Generated) + " drafted by AI, "
+                         + outcome.Count(FieldOutcomeStatus.Uploaded) + " attached, "
+                         + outcome.Count(FieldOutcomeStatus.Skipped) + " left for you, "
+                         + outcome.Count(FieldOutcomeStatus.Failed) + " failed",
+                    AutoSize = true,
+                    Margin = new Padding(0, 4, 0, 4),
+                    ForeColor = Color.FromArgb(90, 90, 110)
+                });
+
+                foreach (string warning in outcome.Warnings)
+                {
+                    header.Controls.Add(new Label
+                    {
+                        Text = "! " + warning,
+                        AutoSize = true,
+                        MaximumSize = new Size(680, 0),
+                        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                        ForeColor = Color.FromArgb(170, 95, 0),
+                        Margin = new Padding(0, 2, 0, 2)
+                    });
+                }
+
+                ListView list = new ListView
+                {
+                    Dock = DockStyle.Fill,
+                    View = View.Details,
+                    FullRowSelect = true,
+                    GridLines = true,
+                    HeaderStyle = ColumnHeaderStyle.Nonclickable
+                };
+                list.Columns.Add("Field", 280);
+                list.Columns.Add("Result", 120);
+                list.Columns.Add("Note", 280);
+
+                foreach (ApplicationFieldOutcome field in outcome.Fields)
+                {
+                    string label = string.IsNullOrWhiteSpace(field.Label) ? field.Selector : field.Label;
+                    if (field.Required)
+                        label += " *";
+
+                    ListViewItem item = new ListViewItem(new[] { label, DescribeFieldStatus(field.Status), field.Note });
+                    if (field.Status == FieldOutcomeStatus.Failed || (field.Required && field.Status == FieldOutcomeStatus.Skipped))
+                        item.ForeColor = Color.FromArgb(175, 45, 45);
+                    else if (field.Status == FieldOutcomeStatus.Generated)
+                        item.ForeColor = Color.FromArgb(170, 95, 0);
+                    else if (field.Status == FieldOutcomeStatus.Skipped)
+                        item.ForeColor = Color.FromArgb(120, 120, 135);
+                    list.Items.Add(item);
+                }
+
+                Panel footer = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = Color.FromArgb(240, 242, 248) };
+                Label lblReminder = new Label
+                {
+                    Text = "Nothing was submitted. Check every field in Edge, then submit the application yourself.",
+                    AutoSize = true,
+                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(37, 99, 235),
+                    Location = new Point(12, 16)
+                };
+                Button btnClose = new Button { Text = "Close", DialogResult = DialogResult.Cancel, Size = new Size(90, 28) };
+                footer.Controls.Add(lblReminder);
+                footer.Controls.Add(btnClose);
+                footer.Resize += (s, e) => btnClose.Location = new Point(footer.ClientSize.Width - btnClose.Width - 12, 10);
+
+                dialog.Controls.Add(list);
+                dialog.Controls.Add(header);
+                dialog.Controls.Add(footer);
+                dialog.CancelButton = btnClose;
+                dialog.AcceptButton = btnClose;
+
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private static string DescribeFieldStatus(FieldOutcomeStatus status)
+        {
+            switch (status)
+            {
+                case FieldOutcomeStatus.Filled: return "Filled";
+                case FieldOutcomeStatus.Generated: return "AI draft - review";
+                case FieldOutcomeStatus.Uploaded: return "File attached";
+                case FieldOutcomeStatus.Skipped: return "Left for you";
+                default: return "Failed";
             }
         }
 

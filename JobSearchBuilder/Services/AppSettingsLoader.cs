@@ -92,6 +92,7 @@ namespace JobSearchBuilder.Services
 
             openCli.ScriptPath = (string)node["ScriptPath"] ?? string.Empty;
             openCli.Profile = (string)node["Profile"] ?? string.Empty;
+            openCli.EdgeProfileDirectory = (string)node["EdgeProfileDirectory"] ?? string.Empty;
             openCli.TimeoutSeconds = ReadInt(node, "TimeoutSeconds", 1, openCli.TimeoutSeconds);
             return openCli;
         }
@@ -354,12 +355,15 @@ namespace JobSearchBuilder.Services
     /// <summary>
     /// How to run OpenCLI. <see cref="ScriptPath"/> empty means "find the npm global install".
     /// <see cref="Profile"/> is passed as --profile to pin commands to one browser profile.
+    /// <see cref="EdgeProfileDirectory"/> (e.g. "Profile 2", shown as the last part of
+    /// "Profile path" on edge://version) makes Open in Google use that Edge profile.
     /// </summary>
     public class OpenCliSettings
     {
         public string NodePath { get; set; }
         public string ScriptPath { get; set; }
         public string Profile { get; set; }
+        public string EdgeProfileDirectory { get; set; }
         public int TimeoutSeconds { get; set; }
 
         public OpenCliSettings()
@@ -367,6 +371,7 @@ namespace JobSearchBuilder.Services
             NodePath = "node";
             ScriptPath = string.Empty;
             Profile = string.Empty;
+            EdgeProfileDirectory = string.Empty;
             TimeoutSeconds = 60;
         }
     }

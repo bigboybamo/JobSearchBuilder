@@ -224,6 +224,7 @@
     <Compile Include="Services\ApplicantProfileValidator.cs" />
     <Compile Include="Services\ApplicationAssistService.cs" />
     <Compile Include="Services\ApplicationFieldToolContract.cs" />
+    <Compile Include="Services\BrowserLauncher.cs" />
     <Compile Include="Services\SupportedAtsPlatforms.cs" />
     <Compile Include="Services\AppSettingsLoader.cs" />
     <Compile Include="Services\FileAppLogger.cs" />
