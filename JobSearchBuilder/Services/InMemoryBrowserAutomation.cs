@@ -26,6 +26,15 @@ namespace JobSearchBuilder.Services
         public FormSnapshot Form { get; set; }
         public List<BrowserElementMatch> RoleMatches { get; set; }
         public bool FillVerifies { get; set; }
+
+        /// <summary>
+        /// When set, pressing ArrowDown replaces <see cref="RoleMatches"/> with these, as if
+        /// the key opened a dropdown whose options were not on the page before.
+        /// </summary>
+        public List<BrowserElementMatch> RoleMatchesAfterArrowDown { get; set; }
+
+        /// <summary>Returned by PressKeyAsync.</summary>
+        public bool PressKeyFindsElement { get; set; }
         public Exception NextException { get; set; }
 
         /// <summary>Forms returned by successive ReadFormAsync calls; <see cref="Form"/> once empty.</summary>
@@ -60,6 +69,7 @@ namespace JobSearchBuilder.Services
             Form = new FormSnapshot();
             RoleMatches = new List<BrowserElementMatch>();
             FillVerifies = true;
+            PressKeyFindsElement = true;
             FormSequence = new Queue<FormSnapshot>();
             FormsBySession = new Dictionary<string, FormSnapshot>(StringComparer.Ordinal);
             ActivateUpdatesActiveTab = true;
@@ -173,6 +183,14 @@ namespace JobSearchBuilder.Services
         {
             Record("click", session, selector, null);
             return Task.FromResult(0);
+        }
+
+        public Task<bool> PressKeyAsync(string session, string selector, string key)
+        {
+            Record("pressKey", session, selector, key);
+            if (key == "ArrowDown" && RoleMatchesAfterArrowDown != null)
+                RoleMatches = new List<BrowserElementMatch>(RoleMatchesAfterArrowDown);
+            return Task.FromResult(PressKeyFindsElement);
         }
 
         public Task CheckAsync(string session, string selector)

@@ -223,6 +223,55 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
+        public async Task PressKeyAsync_ArrowDown_SendsKeyEventsThroughPageScript()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"found\":true,\"expanded\":\"true\"}}");
+
+            bool found = await _automation.PressKeyAsync(Session, "#veteran_status", "ArrowDown");
+
+            Assert.That(found, Is.True);
+            List<string> args = _runner.Invocations.Single();
+            Assert.That(args.Take(5), Is.EqualTo(new[] { "browser", "eval", "--session", Session, "--" }));
+            Assert.That(args.Last(), Does.Contain("document.querySelector(\"#veteran_status\")"));
+            Assert.That(args.Last(), Does.Contain("key: 'ArrowDown'"));
+            Assert.That(args.Last(), Does.Contain("keyCode: 40"));
+        }
+
+        [Test]
+        public async Task PressKeyAsync_ElementMissing_ReturnsFalse()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"found\":false}}");
+
+            Assert.That(await _automation.PressKeyAsync(Session, "#gone", "Escape"), Is.False);
+        }
+
+        [Test]
+        public async Task PressKeyAsync_NumericRef_ReturnsFalseWithoutRunning()
+        {
+            Assert.That(await _automation.PressKeyAsync(Session, "42", "ArrowDown"), Is.False);
+            Assert.That(_runner.Invocations, Is.Empty);
+        }
+
+        [TestCase("Enter")]
+        [TestCase("a")]
+        [TestCase(null)]
+        public void PressKeyAsync_KeyNotAllowed_Throws(string key)
+        {
+            Assert.ThrowsAsync<ArgumentException>(() => _automation.PressKeyAsync(Session, "#x", key));
+            Assert.That(_runner.Invocations, Is.Empty);
+        }
+
+        [TestCase("#a\"); alert(1); (\"")]
+        [TestCase("[id=\"x\\\"]")]
+        public void BuildPressKeyScript_SelectorIsEmbeddedAsStringLiteral(string selector)
+        {
+            string script = OpenCliBrowserAutomation.BuildPressKeyScript(selector, "Escape");
+
+            Assert.That(script, Does.Contain("document.querySelector(" + JsonConvert.SerializeObject(selector) + ")"));
+            Assert.That(script, Does.Contain("keyCode: 27"));
+        }
+
+        [Test]
         public async Task CheckAsync_PageHidden_FallsBackToDomClickThatSkipsTickedBoxes()
         {
             _runner.Enqueue(HiddenPageError, 1);

@@ -343,6 +343,56 @@ namespace JobSearchBuilder.Tests
             // Only the dropdown itself is clicked (to open it); no option is chosen.
             Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#sponsor" }));
             Assert.That(Outcome(result, "#sponsor").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+            Assert.That(Outcome(result, "#sponsor").Note, Is.EqualTo("None of these options matched your answer: Not sure. Choose one yourself."));
+            Assert.That(CallsOf("pressKey").Last().Value, Is.EqualTo("Escape"), "The list left open is closed.");
+        }
+
+        [Test]
+        public async Task Prefill_YesNoComboboxClickOpensNothing_ArrowDownOpensListAndPicksOption()
+        {
+            _applicant.VeteranStatus = "No";
+            AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
+            RespondWith("#veteran_status", ApplicantFieldKeys.VeteranStatus, "");
+            _browser.RoleMatchesAfterArrowDown = new List<BrowserElementMatch>
+            {
+                new BrowserElementMatch { Id = "vet-1", Text = "I identify as one or more of the classifications of protected veteran", Visible = true },
+                new BrowserElementMatch { Id = "vet-2", Text = "I am not a protected veteran", Visible = true }
+            };
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(CallsOf("pressKey").Select(c => c.Selector + " " + c.Value), Is.EqualTo(new[] { "#veteran_status ArrowDown" }));
+            Assert.That(CallsOf("type"), Is.Empty);
+            Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#veteran_status", "#vet-2" }));
+            Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxCloseFails_StillSkippedNotFailed()
+        {
+            AddField("#country", "Country", FormFieldType.Combobox);
+            RespondWith("#country", ApplicantFieldKeys.Country, "");
+            _browser.FailOn["pressKey"] = new OpenCliException("eval_failed", 1, "boom");
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(Outcome(result, "#country").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+        }
+
+        [Test]
+        public void DescribeNoMatch_NoOptions_SaysListDidNotOpen()
+        {
+            Assert.That(ApplicationAssistService.DescribeNoMatch(new List<string> { " ", "" }), Is.EqualTo("The list did not open. Choose one yourself."));
+            Assert.That(ApplicationAssistService.DescribeNoMatch(null), Is.EqualTo("The list did not open. Choose one yourself."));
+        }
+
+        [Test]
+        public void DescribeNoMatch_ManyOptions_ListsFirstSixOnceEach()
+        {
+            List<string> seen = new List<string> { "A", "a", "B", "C", "D", "E", "F", "G" };
+
+            Assert.That(ApplicationAssistService.DescribeNoMatch(seen),
+                Is.EqualTo("None of these options matched your answer: A | B | C | D | E | F | .... Choose one yourself."));
         }
 
         [Test]
@@ -358,6 +408,7 @@ namespace JobSearchBuilder.Tests
             ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("type"), Is.Empty, "Typing 'No' would filter out the right option.");
+            Assert.That(CallsOf("pressKey"), Is.Empty, "The click opened the list.");
             Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#veteran_status", "#vet-2" }));
             Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
         }
@@ -403,8 +454,10 @@ namespace JobSearchBuilder.Tests
 
             ApplicationAssistResult result = await Prefill();
 
+            Assert.That(CallsOf("pressKey").Select(c => c.Value), Is.EqualTo(new[] { "ArrowDown", "Escape" }));
             Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { " ", "No" }));
             Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+            Assert.That(Outcome(result, "#veteran_status").Note, Is.EqualTo("The list did not open. Choose one yourself."));
         }
 
         [Test]

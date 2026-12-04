@@ -54,6 +54,14 @@ namespace JobSearchBuilder.Interfaces
 
         Task ClickAsync(string session, string selector);
 
+        /// <summary>
+        /// Sends one key (<c>ArrowDown</c> or <c>Escape</c>) to an element as page events. Unlike
+        /// typing, this works while Edge is covered, and it needs no focus: ArrowDown opens a
+        /// searchable dropdown, Escape closes it. Returns false when the element is not found
+        /// or the selector is a numeric snapshot ref.
+        /// </summary>
+        Task<bool> PressKeyAsync(string session, string selector, string key);
+
         Task CheckAsync(string session, string selector);
 
         Task UploadFileAsync(string session, string selector, string filePath);

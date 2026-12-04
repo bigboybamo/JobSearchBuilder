@@ -92,6 +92,11 @@ namespace JobSearchBuilder.Services
             return RunAsync(() => _inner.ClickAsync(session, selector));
         }
 
+        public Task<bool> PressKeyAsync(string session, string selector, string key)
+        {
+            return RunAsync(() => _inner.PressKeyAsync(session, selector, key));
+        }
+
         public Task CheckAsync(string session, string selector)
         {
             return RunAsync(() => _inner.CheckAsync(session, selector));

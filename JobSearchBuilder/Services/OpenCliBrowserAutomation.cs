@@ -324,6 +324,53 @@ namespace JobSearchBuilder.Services
             }
         }
 
+        /// <summary>
+        /// Keys <see cref="PressKeyAsync"/> may send, with their legacy key codes. A fixed list
+        /// keeps the page script fixed too.
+        /// </summary>
+        private static readonly Dictionary<string, int> PageKeys = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            { "ArrowDown", 40 },
+            { "Escape", 27 }
+        };
+
+        public async Task<bool> PressKeyAsync(string session, string selector, string key)
+        {
+            RequireSelector(selector);
+            if (key == null || !PageKeys.ContainsKey(key))
+                throw new ArgumentException("Only ArrowDown and Escape can be sent.", "key");
+            if (!CanDispatchTo(selector))
+                return false;
+
+            JToken data = await RunPageCommandAsync("browser eval (key " + key + ")", "eval", session, null,
+                new List<string> { BuildPressKeyScript(selector, key) }).ConfigureAwait(false);
+            return ReadBool(data as JObject ?? new JObject(), "found");
+        }
+
+        /// <summary>
+        /// Builds the fixed script that sends one key to an element (or the input inside it) as
+        /// keydown and keyup events. Searchable dropdowns such as react-select open on ArrowDown
+        /// without needing focus, which a covered Edge window never gives. The selector is
+        /// embedded as a JSON string literal, so it can never become code.
+        /// </summary>
+        public static string BuildPressKeyScript(string selector, string key)
+        {
+            int keyCode;
+            if (key == null || !PageKeys.TryGetValue(key, out keyCode))
+                throw new ArgumentException("Only ArrowDown and Escape can be sent.", "key");
+
+            return "(() => {"
+                + " const el = document.querySelector(" + JsonConvert.SerializeObject(selector) + ");"
+                + " if (!el) return { found: false };"
+                + " const target = el.matches('input, textarea') ? el : (el.querySelector('input') || el);"
+                + " const init = { key: '" + key + "', code: '" + key + "', keyCode: " + keyCode + ", which: " + keyCode + ","
+                + " bubbles: true, cancelable: true, composed: true, view: window };"
+                + " target.dispatchEvent(new KeyboardEvent('keydown', init));"
+                + " target.dispatchEvent(new KeyboardEvent('keyup', init));"
+                + " return { found: true, expanded: target.getAttribute('aria-expanded') };"
+                + " })()";
+        }
+
         public async Task CheckAsync(string session, string selector)
         {
             RequireSelector(selector);

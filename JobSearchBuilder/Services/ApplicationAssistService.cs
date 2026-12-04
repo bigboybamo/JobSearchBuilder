@@ -33,6 +33,7 @@ namespace JobSearchBuilder.Services
         private const int FormReadRetryDelayMs = 1500;
         private const int OptionReadRetries = 3;
         private const int OptionReadRetryDelayMs = 700;
+        private const int MaxOptionsInNote = 6;
 
         private static readonly Regex CssIdentifier = new Regex(@"^[A-Za-z_][-A-Za-z0-9_]*$");
 
@@ -397,7 +398,7 @@ namespace JobSearchBuilder.Services
             string option = field.Options.Count > 0 ? MatchChoice(field.Options, value) : value;
             if (option == null)
             {
-                SetOutcome(outcome, FieldOutcomeStatus.Skipped, "No option matched. Choose one yourself.");
+                SetOutcome(outcome, FieldOutcomeStatus.Skipped, DescribeNoMatch(field.Options));
                 return;
             }
 
@@ -408,6 +409,7 @@ namespace JobSearchBuilder.Services
         private async Task ApplyComboboxAsync(string session, FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
         {
             BrowserElementMatch best = null;
+            List<string> seen = new List<string>();
 
             if (ClassifyValue(value) != ChoiceKind.None)
             {
@@ -415,14 +417,22 @@ namespace JobSearchBuilder.Services
                 // protected veteran"), so open the whole list rather than typing a filter that
                 // would hide the right option.
                 await _browser.ClickAsync(session, field.Selector).ConfigureAwait(false);
-                List<BrowserElementMatch> options = await ReadVisibleOptionsAsync(session).ConfigureAwait(false);
+                List<BrowserElementMatch> options = await ReadVisibleOptionsAsync(session, seen).ConfigureAwait(false);
 
                 if (options.Count == 0)
                 {
-                    // A click sent while Edge is covered may not open the list. A blank search
-                    // (one space, which searchable dropdowns trim away) opens it with every option.
+                    // While Edge is covered the page never gets focus, and react-select only
+                    // opens on a click once focused. ArrowDown opens it without focus.
+                    await _browser.PressKeyAsync(session, field.Selector, "ArrowDown").ConfigureAwait(false);
+                    options = await ReadVisibleOptionsAsync(session, seen).ConfigureAwait(false);
+                }
+
+                if (options.Count == 0)
+                {
+                    // A blank search (one space, which searchable dropdowns trim away) opens
+                    // the list with every option on dropdowns that ignore the key.
                     await _browser.TypeAsync(session, field.Selector, " ").ConfigureAwait(false);
-                    options = await ReadVisibleOptionsAsync(session).ConfigureAwait(false);
+                    options = await ReadVisibleOptionsAsync(session, seen).ConfigureAwait(false);
                 }
 
                 best = PickOption(options, value);
@@ -432,7 +442,7 @@ namespace JobSearchBuilder.Services
             {
                 // Searchable dropdowns: type to filter, then click the best visible suggestion.
                 await _browser.TypeAsync(session, field.Selector, value).ConfigureAwait(false);
-                best = PickOption(await ReadVisibleOptionsAsync(session).ConfigureAwait(false), value);
+                best = PickOption(await ReadVisibleOptionsAsync(session, seen).ConfigureAwait(false), value);
             }
 
             int comma = value.IndexOf(',');
@@ -443,12 +453,13 @@ namespace JobSearchBuilder.Services
                 // word of the full value so "Lagos, Portugal" is never picked.
                 await _browser.FillAsync(session, field.Selector, string.Empty).ConfigureAwait(false);
                 await _browser.TypeAsync(session, field.Selector, value.Substring(0, comma).Trim()).ConfigureAwait(false);
-                best = PickOption(await ReadVisibleOptionsAsync(session).ConfigureAwait(false), value);
+                best = PickOption(await ReadVisibleOptionsAsync(session, seen).ConfigureAwait(false), value);
             }
 
             if (best == null)
             {
-                SetOutcome(outcome, FieldOutcomeStatus.Skipped, "No option matched. Choose one yourself.");
+                await CloseDropdownQuietlyAsync(session, field.Selector).ConfigureAwait(false);
+                SetOutcome(outcome, FieldOutcomeStatus.Skipped, DescribeNoMatch(seen));
                 return;
             }
 
@@ -456,8 +467,50 @@ namespace JobSearchBuilder.Services
             SetOutcome(outcome, success, string.Empty);
         }
 
-        /// <summary>Visible dropdown options, waiting briefly for options that load as you type.</summary>
-        private async Task<List<BrowserElementMatch>> ReadVisibleOptionsAsync(string session)
+        /// <summary>
+        /// Closes a dropdown left open and clears its search text. On a covered page no blur
+        /// ever closes it, and its options would be read again for the next dropdown.
+        /// </summary>
+        private async Task CloseDropdownQuietlyAsync(string session, string selector)
+        {
+            try
+            {
+                await _browser.PressKeyAsync(session, selector, "Escape").ConfigureAwait(false);
+            }
+            catch (OpenCliException ex)
+            {
+                if (ex.ExitCode == OpenCliResultParser.ExitBridgeDown || ex.ExitCode == OpenCliResultParser.ExitTimeout
+                    || ex.Code == OpenCliException.CodeTimeout)
+                    throw;
+                // Best effort: the field is already reported as skipped.
+            }
+        }
+
+        /// <summary>
+        /// The note for a dropdown left unanswered: whether the list never opened, or which
+        /// options it offered. Option text is form content; it is shown, never logged.
+        /// </summary>
+        public static string DescribeNoMatch(IList<string> seenOptions)
+        {
+            List<string> options = (seenOptions ?? new List<string>())
+                .Where(o => !string.IsNullOrWhiteSpace(o))
+                .Select(o => o.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (options.Count == 0)
+                return "The list did not open. Choose one yourself.";
+
+            string shown = string.Join(" | ", options.Take(MaxOptionsInNote));
+            if (options.Count > MaxOptionsInNote)
+                shown += " | ...";
+            return "None of these options matched your answer: " + shown + ". Choose one yourself.";
+        }
+
+        /// <summary>
+        /// Visible dropdown options, waiting briefly for options that load as you type. Their
+        /// text is added to <paramref name="seen"/>.
+        /// </summary>
+        private async Task<List<BrowserElementMatch>> ReadVisibleOptionsAsync(string session, List<string> seen)
         {
             for (int attempt = 0; ; attempt++)
             {
@@ -465,7 +518,10 @@ namespace JobSearchBuilder.Services
                     .Where(o => o.Visible && !(o.Id ?? string.Empty).StartsWith("iti-", StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 if (options.Count > 0 || attempt >= OptionReadRetries)
+                {
+                    seen.AddRange(options.Select(o => o.Text));
                     return options;
+                }
 
                 await _delay(OptionReadRetryDelayMs).ConfigureAwait(false);
             }
