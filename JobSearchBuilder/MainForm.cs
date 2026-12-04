@@ -18,6 +18,7 @@ namespace JobSearchBuilder
         private readonly AppSettings _config;
         private readonly IProfileStore _store;
         private readonly QueryBuilder _queryBuilder;
+        private readonly ApplicantProfileStore _applicantStore;
         private ILlmProvider _provider;
         private Label _lblModelId;
 
@@ -38,6 +39,7 @@ namespace JobSearchBuilder
         private bool _activeSuggIsExclude;
         private Panel _pnlReviewResult;
         private Button _btnReviewQuery;
+        private Button _btnApplyCurrentTab;
         private Button _btnDescribeRole;
         private Button _btnBulkDescribe;
         private Button _btnCopyFrom;
@@ -61,6 +63,7 @@ namespace JobSearchBuilder
             _config = AppSettingsLoader.Load();
             _store = new LoggingProfileStore(new SqlProfileStore(new SqlConnectionFactory(_config.ConnectionString)));
             _queryBuilder = new QueryBuilder(_config.AtsSourceGroups);
+            _applicantStore = new ApplicantProfileStore();
             try
             {
                 _provider = LlmProviderFactory.Create(_config);
@@ -263,13 +266,30 @@ namespace JobSearchBuilder
                 }
             };
 
+            Button btnMyDetails = new Button
+            {
+                Text = "My Details",
+                Dock = DockStyle.Right,
+                Width = 92,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(240, 242, 248),
+                ForeColor = Color.FromArgb(37, 99, 235),
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                UseVisualStyleBackColor = false
+            };
+            btnMyDetails.FlatAppearance.BorderSize = 0;
+            btnMyDetails.Click += btnMyDetails_Click;
+
             pnlFooter.Controls.Add(lblProviderCaption);
             pnlFooter.Controls.Add(cboProvider);
             pnlFooter.Controls.Add(_lblModelId);
+            pnlFooter.Controls.Add(btnMyDetails);
             this.Controls.Add(pnlFooter);
 
             AddReviewQueryPanel();
             AddReviewQueryButton();
+            AddApplyCurrentTabButton();
 
             InitializeSectionLayout();
         }
@@ -723,6 +743,23 @@ namespace JobSearchBuilder
             flpPreviewButtons.Controls.Add(_btnReviewQuery);
         }
 
+        private void AddApplyCurrentTabButton()
+        {
+            _btnApplyCurrentTab = new Button
+            {
+                Text = "Apply to Current Tab",
+                BackColor = Color.FromArgb(37, 99, 235),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Size = new Size(160, 28),
+                Margin = new Padding(0, 0, 6, 0)
+            };
+            _btnApplyCurrentTab.Click += btnApplyCurrentTab_Click;
+            flpPreviewButtons.Controls.Add(_btnApplyCurrentTab);
+        }
+
         private async void LoadCountriesAsync()
         {
             AppLog.Info("Countries", "LoadCountries", "Started.");
@@ -1150,11 +1187,20 @@ namespace JobSearchBuilder
             if (_lastQueryResult == null || string.IsNullOrWhiteSpace(_lastQueryResult.GoogleSearchUrl))
                 return;
 
-            Process.Start(new ProcessStartInfo
+            string edgeProfile = _config.OpenCli.EdgeProfileDirectory;
+            try
             {
-                FileName = _lastQueryResult.GoogleSearchUrl,
-                UseShellExecute = true
-            });
+                Process.Start(BrowserLauncher.CreateStartInfo(_lastQueryResult.GoogleSearchUrl, edgeProfile));
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (string.IsNullOrWhiteSpace(edgeProfile))
+                    throw;
+
+                // Edge could not be started with the configured profile; use the default browser instead.
+                AppLog.Warning("Browser", "OpenInGoogle", "Could not start Edge with the configured profile.", ex);
+                Process.Start(BrowserLauncher.CreateStartInfo(_lastQueryResult.GoogleSearchUrl, null));
+            }
         }
 
         private void btnCopyQuery_Click(object sender, EventArgs e)
@@ -1208,6 +1254,137 @@ namespace JobSearchBuilder
                 AppLog.Error("Profiles", "CopyChips", "Could not copy chips.", ex);
                 MessageBox.Show("Could not copy chips.\r\n\r\n" + ex.Message, "Copy From",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnMyDetails_Click(object sender, EventArgs e)
+        {
+            ApplicantProfile current;
+            try
+            {
+                current = _applicantStore.Load();
+            }
+            catch (Exception ex)
+            {
+                // Exception type only: messages can quote the details file.
+                AppLog.Error("Applicant", "Load", "Could not load applicant details (" + ex.GetType().Name + ").");
+                MessageBox.Show(ex.Message, "My Details", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            ApplicantProfile updated = ShowMyDetailsDialog(current);
+            if (updated == null)
+                return;
+
+            try
+            {
+                _applicantStore.Save(updated);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Applicant", "Save", "Could not save applicant details (" + ex.GetType().Name + ").");
+                MessageBox.Show("Could not save your details.\r\n\r\n" + ex.Message, "My Details",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async void btnApplyCurrentTab_Click(object sender, EventArgs e)
+        {
+            const string title = "Apply to Current Tab";
+
+            if (_provider == null)
+            {
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Skipped: AI provider is unavailable.");
+                MessageBox.Show("AI provider is unavailable. Check your provider settings and API key.", title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            ApplicantProfile applicant;
+            try
+            {
+                applicant = _applicantStore.Load();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Applicant", "Load", "Could not load applicant details (" + ex.GetType().Name + ").");
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            List<string> missing = ApplicantProfileValidator.GetMissingForApplying(applicant);
+            if (missing.Count > 0)
+            {
+                DialogResult openDetails = MessageBox.Show(
+                    "Add your " + string.Join(", ", missing) + " in My Details before filling an application.\r\n\r\nOpen My Details now?",
+                    title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (openDetails == DialogResult.Yes)
+                    btnMyDetails_Click(sender, EventArgs.Empty);
+                return;
+            }
+
+            if (applicant.AsksSponsorshipEachTime())
+            {
+                // Answered per job and used for this fill only; the saved setting stays "Ask each time".
+                DialogResult sponsorship = MessageBox.Show(
+                    "Will you need visa sponsorship for the job you are about to fill?\r\n\r\n"
+                    + "Yes or No answers \"require sponsorship\" questions on this form. Cancel stops.",
+                    title, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (sponsorship == DialogResult.Cancel)
+                    return;
+                applicant.RequiresSponsorship = sponsorship == DialogResult.Yes ? ApplicantProfile.ChoiceYes : ApplicantProfile.ChoiceNo;
+            }
+
+            OpenCliBrowserAutomation browser;
+            try
+            {
+                browser = OpenCliBrowserAutomation.Create(_config.OpenCli);
+            }
+            catch (OpenCliException ex)
+            {
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "OpenCLI unavailable. Code: " + ex.Code + ".");
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string originalText = _btnApplyCurrentTab.Text;
+            _btnApplyCurrentTab.Enabled = false;
+            _btnApplyCurrentTab.Text = "Filling...";
+            Cursor previousCursor = Cursor.Current;
+            Cursor.Current = Cursors.WaitCursor;
+
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            AppLog.Info("ApplyAssist", "ApplyCurrentTab", "Started. Provider: " + DescribeProvider(_provider));
+
+            try
+            {
+                ApplicationAssistService service = new ApplicationAssistService(_provider, _promptLoader, browser);
+                ApplicationAssistResult result = await service.PrefillCurrentTabAsync(applicant);
+                ShowApplyResultDialog(result);
+            }
+            catch (OpenCliException ex)
+            {
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Failed after " + stopwatch.ElapsedMilliseconds
+                    + " ms. OpenCLI code: " + ex.Code + ", exit code: " + ex.ExitCode + ".");
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Expected stops (no job tab, wrong tab, no form, missing details) carry a user-facing message.
+                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Stopped after " + stopwatch.ElapsedMilliseconds + " ms: " + ex.Message);
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("ApplyAssist", "ApplyCurrentTab", "Failed after " + stopwatch.ElapsedMilliseconds + " ms.", ex);
+                MessageBox.Show("Could not fill the application.\r\n\r\n" + ex.Message, title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor.Current = previousCursor;
+                _btnApplyCurrentTab.Text = originalText;
+                _btnApplyCurrentTab.Enabled = true;
             }
         }
 
@@ -2318,6 +2495,419 @@ namespace JobSearchBuilder
             if (removed > 0)
                 parts.Add(removed + " removed");
             return string.Join(", ", parts);
+        }
+
+        private ApplicantProfile ShowMyDetailsDialog(ApplicantProfile current)
+        {
+            ApplicantProfile source = current ?? new ApplicantProfile();
+
+            using (Form dialog = new Form())
+            {
+                dialog.Text = "My Details";
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.FormBorderStyle = FormBorderStyle.Sizable;
+                dialog.MinimizeBox = false;
+                dialog.Size = new Size(660, 760);
+                dialog.MinimumSize = new Size(540, 480);
+                dialog.Font = new Font("Segoe UI", 9f);
+
+                Label lblIntro = new Label
+                {
+                    Dock = DockStyle.Top,
+                    Height = 48,
+                    Padding = new Padding(12, 8, 12, 0),
+                    ForeColor = Color.FromArgb(90, 90, 110),
+                    Text = "Used to pre-fill job applications. Stored only on this computer. When a form is filled, "
+                         + "the AI sees the form's questions, not these values; your summary is sent only to draft "
+                         + "answers to custom questions."
+                };
+
+                TableLayoutPanel table = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    AutoScroll = true,
+                    ColumnCount = 2,
+                    Padding = new Padding(12, 4, 24, 12)
+                };
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200));
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+                int row = 0;
+                Action<string> addHeader = text =>
+                {
+                    Label header = new Label
+                    {
+                        Text = text,
+                        AutoSize = true,
+                        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                        ForeColor = Color.FromArgb(37, 99, 235),
+                        Margin = new Padding(0, row == 0 ? 4 : 14, 0, 4)
+                    };
+                    table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                    table.Controls.Add(header, 0, row);
+                    table.SetColumnSpan(header, 2);
+                    row++;
+                };
+                Action<string, Control> addRow = (labelText, input) =>
+                {
+                    Label label = new Label
+                    {
+                        Text = labelText,
+                        AutoSize = true,
+                        Anchor = AnchorStyles.Left | AnchorStyles.Top,
+                        Margin = new Padding(0, 6, 8, 0)
+                    };
+                    input.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+                    input.Margin = new Padding(0, 2, 0, 2);
+                    table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                    table.Controls.Add(label, 0, row);
+                    table.Controls.Add(input, 1, row);
+                    row++;
+                };
+                Func<string, TextBox> textField = value => new TextBox { Text = value ?? string.Empty };
+                Func<TextBox, Control> withBrowse = box =>
+                {
+                    TableLayoutPanel picker = new TableLayoutPanel { ColumnCount = 2, Height = 28, Margin = new Padding(0) };
+                    picker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                    picker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
+                    box.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+                    Button browse = new Button { Text = "Browse...", Width = 80, Anchor = AnchorStyles.Right };
+                    browse.Click += (s, e) =>
+                    {
+                        using (OpenFileDialog open = new OpenFileDialog())
+                        {
+                            open.Filter = "Documents (*.pdf;*.doc;*.docx;*.txt;*.rtf)|*.pdf;*.doc;*.docx;*.txt;*.rtf";
+                            open.CheckFileExists = true;
+                            if (open.ShowDialog(dialog) == DialogResult.OK)
+                                box.Text = open.FileName;
+                        }
+                    };
+                    picker.Controls.Add(box, 0, 0);
+                    picker.Controls.Add(browse, 1, 0);
+                    return picker;
+                };
+
+                TextBox txtFirstName = textField(source.FirstName);
+                TextBox txtLastName = textField(source.LastName);
+                TextBox txtEmail = textField(source.Email);
+                TextBox txtPhone = textField(source.Phone);
+                TextBox txtCity = textField(source.City);
+                TextBox txtCountry = textField(source.Country);
+                TextBox txtLocation = textField(source.Location);
+                TextBox txtLinkedIn = textField(source.LinkedInUrl);
+                TextBox txtGitHub = textField(source.GitHubUrl);
+                TextBox txtPortfolio = textField(source.PortfolioUrl);
+                TextBox txtCompany = textField(source.CurrentCompany);
+                TextBox txtTitle = textField(source.CurrentTitle);
+                TextBox txtWorkAuthorization = textField(source.WorkAuthorization);
+                TextBox txtNoticePeriod = textField(source.NoticePeriod);
+                TextBox txtSalary = textField(source.SalaryExpectation);
+                TextBox txtResume = textField(source.ResumePath);
+                TextBox txtCoverLetter = textField(source.CoverLetterPath);
+
+                const string notSet = "(not set)";
+                Func<string, object[], ComboBox> choiceField = (value, choices) =>
+                {
+                    ComboBox combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+                    combo.Items.Add(notSet);
+                    combo.Items.AddRange(choices);
+                    int index = -1;
+                    for (int i = 1; i < combo.Items.Count; i++)
+                    {
+                        if (string.Equals(combo.Items[i].ToString(), (value ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase))
+                            index = i;
+                    }
+                    combo.SelectedIndex = index > 0 ? index : 0;
+                    return combo;
+                };
+                Func<ComboBox, string> choiceValue = combo =>
+                    combo.SelectedIndex > 0 ? combo.SelectedItem.ToString() : string.Empty;
+
+                object[] yesNo = { ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo };
+                object[] yesNoDecline = { ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.ChoiceDecline };
+
+                ComboBox cboSponsorship = choiceField(source.RequiresSponsorship,
+                    new object[] { ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo, ApplicantProfile.SponsorshipAskEachTime });
+                ComboBox cboAuthorized = choiceField(source.AuthorizedToWork, yesNo);
+                ComboBox cboHispanic = choiceField(source.HispanicOrLatino, yesNoDecline);
+                ComboBox cboVeteran = choiceField(source.VeteranStatus, yesNoDecline);
+                ComboBox cboDisability = choiceField(source.DisabilityStatus, yesNoDecline);
+
+                // Editable: forms word gender options differently, and the user may prefer their own term.
+                ComboBox cboGender = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Text = source.Gender ?? string.Empty };
+                cboGender.Items.AddRange(new object[] { "Male", "Female", "Non-binary", ApplicantProfile.ChoiceDecline });
+
+                TextBox txtSummary = new TextBox
+                {
+                    Text = source.ProfessionalSummary ?? string.Empty,
+                    Multiline = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    Height = 90
+                };
+
+                DataGridView gridAnswers = new DataGridView
+                {
+                    Height = 170,
+                    AllowUserToAddRows = true,
+                    AllowUserToDeleteRows = true,
+                    RowHeadersWidth = 24,
+                    AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                    BackgroundColor = Color.White
+                };
+                gridAnswers.Columns.Add("Question", "Question (as it usually appears)");
+                gridAnswers.Columns.Add("Answer", "Your answer");
+                if (source.StandardAnswers != null)
+                {
+                    foreach (KeyValuePair<string, string> answer in source.StandardAnswers)
+                        gridAnswers.Rows.Add(answer.Key, answer.Value);
+                }
+
+                addHeader("Contact");
+                addRow("First name", txtFirstName);
+                addRow("Last name", txtLastName);
+                addRow("Email", txtEmail);
+                addRow("Phone", txtPhone);
+                addRow("City", txtCity);
+                addRow("Country", txtCountry);
+                addRow("Location (dropdowns)", txtLocation);
+
+                addHeader("Links");
+                addRow("LinkedIn URL", txtLinkedIn);
+                addRow("GitHub URL", txtGitHub);
+                addRow("Portfolio URL", txtPortfolio);
+
+                addHeader("Work");
+                addRow("Current company", txtCompany);
+                addRow("Current title", txtTitle);
+                addRow("Work authorisation", txtWorkAuthorization);
+                addRow("Requires sponsorship", cboSponsorship);
+                addRow("Authorized without sponsorship", cboAuthorized);
+                addRow("Notice period", txtNoticePeriod);
+                addRow("Salary expectation", txtSalary);
+
+                addHeader("Voluntary self-identification (US forms)");
+                addRow("Gender", cboGender);
+                addRow("Hispanic or Latino", cboHispanic);
+                addRow("Protected veteran", cboVeteran);
+                addRow("Disability", cboDisability);
+
+                addHeader("Documents");
+                addRow("Resume / CV", withBrowse(txtResume));
+                addRow("Cover letter", withBrowse(txtCoverLetter));
+
+                addHeader("About you");
+                addRow("Professional summary", txtSummary);
+
+                addHeader("Saved answers to common questions");
+                addRow("Answers", gridAnswers);
+
+                Panel footer = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = Color.FromArgb(240, 242, 248) };
+                Button btnSave = new Button { Text = "Save", DialogResult = DialogResult.OK, Size = new Size(90, 28), Anchor = AnchorStyles.Right | AnchorStyles.Top };
+                Button btnCancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Size = new Size(90, 28), Anchor = AnchorStyles.Right | AnchorStyles.Top };
+                footer.Controls.Add(btnSave);
+                footer.Controls.Add(btnCancel);
+                footer.Resize += (s, e) =>
+                {
+                    btnCancel.Location = new Point(footer.ClientSize.Width - btnCancel.Width - 16, 10);
+                    btnSave.Location = new Point(btnCancel.Left - btnSave.Width - 8, 10);
+                };
+
+                dialog.Controls.Add(table);
+                dialog.Controls.Add(lblIntro);
+                dialog.Controls.Add(footer);
+                dialog.AcceptButton = btnSave;
+                dialog.CancelButton = btnCancel;
+
+                Func<ApplicantProfile> readProfile = () =>
+                {
+                    ApplicantProfile profile = new ApplicantProfile
+                    {
+                        FirstName = txtFirstName.Text,
+                        LastName = txtLastName.Text,
+                        Email = txtEmail.Text,
+                        Phone = txtPhone.Text,
+                        City = txtCity.Text,
+                        Country = txtCountry.Text,
+                        Location = txtLocation.Text,
+                        LinkedInUrl = txtLinkedIn.Text,
+                        GitHubUrl = txtGitHub.Text,
+                        PortfolioUrl = txtPortfolio.Text,
+                        CurrentCompany = txtCompany.Text,
+                        CurrentTitle = txtTitle.Text,
+                        WorkAuthorization = txtWorkAuthorization.Text,
+                        RequiresSponsorship = choiceValue(cboSponsorship),
+                        AuthorizedToWork = choiceValue(cboAuthorized),
+                        Gender = cboGender.Text,
+                        HispanicOrLatino = choiceValue(cboHispanic),
+                        VeteranStatus = choiceValue(cboVeteran),
+                        DisabilityStatus = choiceValue(cboDisability),
+                        NoticePeriod = txtNoticePeriod.Text,
+                        SalaryExpectation = txtSalary.Text,
+                        ResumePath = txtResume.Text,
+                        CoverLetterPath = txtCoverLetter.Text,
+                        ProfessionalSummary = txtSummary.Text
+                    };
+
+                    foreach (DataGridViewRow gridRow in gridAnswers.Rows)
+                    {
+                        if (gridRow.IsNewRow)
+                            continue;
+                        string question = Convert.ToString(gridRow.Cells[0].Value).Trim();
+                        string answer = Convert.ToString(gridRow.Cells[1].Value).Trim();
+                        if (question.Length > 0 && answer.Length > 0)
+                            profile.StandardAnswers[question] = answer;
+                    }
+
+                    return profile;
+                };
+
+                ApplicantProfile result = null;
+                dialog.FormClosing += (s, e) =>
+                {
+                    if (dialog.DialogResult != DialogResult.OK)
+                        return;
+
+                    gridAnswers.EndEdit();
+                    ApplicantProfile candidate = readProfile();
+                    List<string> problems = ApplicantProfileValidator.Validate(candidate);
+                    if (problems.Count > 0)
+                    {
+                        MessageBox.Show(dialog, "Please fix the following:\r\n\r\n- " + string.Join("\r\n- ", problems),
+                            "My Details", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        e.Cancel = true;
+                        return;
+                    }
+
+                    result = candidate;
+                };
+
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return null;
+
+                return result;
+            }
+        }
+
+        private void ShowApplyResultDialog(ApplicationAssistResult result)
+        {
+            ApplicationAssistResult outcome = result ?? new ApplicationAssistResult();
+
+            using (Form dialog = new Form())
+            {
+                dialog.Text = "Application pre-filled - review before submitting";
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.FormBorderStyle = FormBorderStyle.Sizable;
+                dialog.MinimizeBox = false;
+                dialog.Size = new Size(720, 560);
+                dialog.MinimumSize = new Size(520, 360);
+                dialog.Font = new Font("Segoe UI", 9f);
+
+                FlowLayoutPanel header = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    FlowDirection = FlowDirection.TopDown,
+                    WrapContents = false,
+                    Padding = new Padding(12, 10, 12, 6)
+                };
+
+                header.Controls.Add(new Label
+                {
+                    Text = string.IsNullOrWhiteSpace(outcome.JobTitle) ? outcome.Platform : outcome.JobTitle,
+                    AutoSize = true,
+                    MaximumSize = new Size(680, 0),
+                    Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(30, 30, 50)
+                });
+
+                header.Controls.Add(new Label
+                {
+                    Text = outcome.Platform + " - "
+                         + outcome.Count(FieldOutcomeStatus.Filled) + " filled, "
+                         + outcome.Count(FieldOutcomeStatus.Generated) + " drafted by AI, "
+                         + outcome.Count(FieldOutcomeStatus.Uploaded) + " attached, "
+                         + outcome.Count(FieldOutcomeStatus.Skipped) + " left for you, "
+                         + outcome.Count(FieldOutcomeStatus.Failed) + " failed",
+                    AutoSize = true,
+                    Margin = new Padding(0, 4, 0, 4),
+                    ForeColor = Color.FromArgb(90, 90, 110)
+                });
+
+                foreach (string warning in outcome.Warnings)
+                {
+                    header.Controls.Add(new Label
+                    {
+                        Text = "! " + warning,
+                        AutoSize = true,
+                        MaximumSize = new Size(680, 0),
+                        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                        ForeColor = Color.FromArgb(170, 95, 0),
+                        Margin = new Padding(0, 2, 0, 2)
+                    });
+                }
+
+                ListView list = new ListView
+                {
+                    Dock = DockStyle.Fill,
+                    View = View.Details,
+                    FullRowSelect = true,
+                    GridLines = true,
+                    HeaderStyle = ColumnHeaderStyle.Nonclickable
+                };
+                list.Columns.Add("Field", 280);
+                list.Columns.Add("Result", 120);
+                list.Columns.Add("Note", 280);
+
+                foreach (ApplicationFieldOutcome field in outcome.Fields)
+                {
+                    string label = string.IsNullOrWhiteSpace(field.Label) ? field.Selector : field.Label;
+                    if (field.Required)
+                        label += " *";
+
+                    ListViewItem item = new ListViewItem(new[] { label, DescribeFieldStatus(field.Status), field.Note });
+                    if (field.Status == FieldOutcomeStatus.Failed || (field.Required && field.Status == FieldOutcomeStatus.Skipped))
+                        item.ForeColor = Color.FromArgb(175, 45, 45);
+                    else if (field.Status == FieldOutcomeStatus.Generated)
+                        item.ForeColor = Color.FromArgb(170, 95, 0);
+                    else if (field.Status == FieldOutcomeStatus.Skipped)
+                        item.ForeColor = Color.FromArgb(120, 120, 135);
+                    list.Items.Add(item);
+                }
+
+                Panel footer = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = Color.FromArgb(240, 242, 248) };
+                Label lblReminder = new Label
+                {
+                    Text = "Nothing was submitted. Check every field in Edge, then submit the application yourself.",
+                    AutoSize = true,
+                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(37, 99, 235),
+                    Location = new Point(12, 16)
+                };
+                Button btnClose = new Button { Text = "Close", DialogResult = DialogResult.Cancel, Size = new Size(90, 28) };
+                footer.Controls.Add(lblReminder);
+                footer.Controls.Add(btnClose);
+                footer.Resize += (s, e) => btnClose.Location = new Point(footer.ClientSize.Width - btnClose.Width - 12, 10);
+
+                dialog.Controls.Add(list);
+                dialog.Controls.Add(header);
+                dialog.Controls.Add(footer);
+                dialog.CancelButton = btnClose;
+                dialog.AcceptButton = btnClose;
+
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private static string DescribeFieldStatus(FieldOutcomeStatus status)
+        {
+            switch (status)
+            {
+                case FieldOutcomeStatus.Filled: return "Filled";
+                case FieldOutcomeStatus.Generated: return "AI draft - review";
+                case FieldOutcomeStatus.Uploaded: return "File attached";
+                case FieldOutcomeStatus.Skipped: return "Left for you";
+                default: return "Failed";
+            }
         }
 
         private class DescribeRoleDialogResult

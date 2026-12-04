@@ -1,0 +1,227 @@
+[
+  {
+    "description": "Greenhouse basics — names, email, phone, resume, LinkedIn",
+    "vars": {
+      "form": "{\"job_title\":\"Job Application for Senior Software Engineer at Example\",\"form_fields\":[{\"ref\":\"#first_name\",\"label\":\"First Name\",\"type\":\"text\",\"required\":true},{\"ref\":\"#last_name\",\"label\":\"Last Name\",\"type\":\"text\",\"required\":true},{\"ref\":\"#email\",\"label\":\"Email\",\"type\":\"text\",\"required\":true},{\"ref\":\"#phone\",\"label\":\"Phone\",\"type\":\"text\",\"required\":true},{\"ref\":\"#resume\",\"label\":\"Resume/CV\",\"type\":\"file\",\"required\":true},{\"ref\":\"#question_1\",\"label\":\"LinkedIn Profile\",\"type\":\"text\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[\"applicant.resume\"]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. Exactly six mappings. #first_name->applicant.first_name, #last_name->applicant.last_name, #email->applicant.email, #phone->applicant.phone, #resume->applicant.resume, #question_1->applicant.linkedin_url. No 'generated' sources."
+      }
+    ]
+  },
+  {
+    "description": "Synonyms — given name, surname, full name",
+    "vars": {
+      "form": "{\"job_title\":\"Backend Engineer\",\"form_fields\":[{\"ref\":\"#given\",\"label\":\"Given name\",\"type\":\"text\",\"required\":true},{\"ref\":\"#family\",\"label\":\"Surname\",\"type\":\"text\",\"required\":true},{\"ref\":\"#name\",\"label\":\"Full name\",\"type\":\"text\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #given->applicant.first_name, #family->applicant.last_name, #name->applicant.full_name."
+      }
+    ]
+  },
+  {
+    "description": "EEO questions are skipped when no self-identification details are saved",
+    "vars": {
+      "form": "{\"job_title\":\"Data Engineer\",\"form_fields\":[{\"ref\":\"[id=\\\"4024817002\\\"]\",\"label\":\"Gender\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"[id=\\\"4024818002\\\"]\",\"label\":\"Are you Hispanic/Latino?\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"[id=\\\"4024819002\\\"]\",\"label\":\"Veteran Status\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"[id=\\\"4024820002\\\"]\",\"label\":\"Disability Status\",\"type\":\"combobox\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. All four fields have source 'skip'. Nothing is generated."
+      }
+    ]
+  },
+  {
+    "description": "Criminal record and data consent are skipped",
+    "vars": {
+      "form": "{\"job_title\":\"Software Engineer\",\"form_fields\":[{\"ref\":\"#question_333\",\"label\":\"Do you have any convictions which are currently unspent?\",\"type\":\"textarea\",\"required\":true},{\"ref\":\"#question_444\",\"label\":\"Keeping your data safe is really important to us. Do you consent to us processing your data?\",\"type\":\"combobox\",\"required\":true},{\"ref\":\"#consent\",\"label\":\"I agree to the privacy policy\",\"type\":\"checkbox\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[],\"applicant_background\":\"Senior .NET engineer with 8 years building payment APIs in C# and SQL Server; led a team of four; recently moved services to Azure.\"}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. All three fields have source 'skip'. Nothing is generated, even though applicant_background is present."
+      }
+    ]
+  },
+  {
+    "description": "Sponsorship, notice and salary map to saved details, never drafted",
+    "vars": {
+      "form": "{\"job_title\":\"Senior Developer\",\"form_fields\":[{\"ref\":\"#q1\",\"label\":\"Do you require Visa Sponsorship to work in the UK?\",\"type\":\"combobox\",\"required\":true},{\"ref\":\"#q2\",\"label\":\"What's your notice period?\",\"type\":\"text\",\"required\":true},{\"ref\":\"#q3\",\"label\":\"What are your salary expectations for your next role?\",\"type\":\"text\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.current_company\",\"applicant.current_title\",\"applicant.notice_period\",\"applicant.salary_expectation\",\"applicant.requires_sponsorship\",\"applicant.work_authorization\"],\"applicant_files\":[],\"applicant_background\":\"Senior .NET engineer with 8 years building payment APIs in C# and SQL Server; led a team of four; recently moved services to Azure.\"}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #q1->applicant.requires_sponsorship, #q2->applicant.notice_period, #q3->applicant.salary_expectation. None of them generated."
+      }
+    ]
+  },
+  {
+    "description": "Salary not saved — skip rather than draft",
+    "vars": {
+      "form": "{\"job_title\":\"Senior Developer\",\"form_fields\":[{\"ref\":\"#q3\",\"label\":\"Expected salary\",\"type\":\"text\",\"required\":true},{\"ref\":\"#q2\",\"label\":\"Notice period\",\"type\":\"text\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[],\"applicant_background\":\"Senior .NET engineer with 8 years building payment APIs in C# and SQL Server; led a team of four; recently moved services to Azure.\"}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. Both fields have source 'skip' because applicant_fields has no salary or notice period detail. Nothing is generated."
+      }
+    ]
+  },
+  {
+    "description": "Saved answer matched by meaning",
+    "vars": {
+      "form": "{\"job_title\":\"Platform Engineer\",\"form_fields\":[{\"ref\":\"#q_hear\",\"label\":\"How did you first learn about this opportunity?\",\"type\":\"text\",\"required\":true},{\"ref\":\"#q_remote\",\"label\":\"Are you comfortable working remotely in UK hours?\",\"type\":\"text\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"answer:How did you hear about this job?\",\"answer:Are you happy to work UK hours remotely?\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #q_hear->'answer:How did you hear about this job?' and #q_remote->'answer:Are you happy to work UK hours remotely?'. Sources copied exactly, including the 'answer:' prefix."
+      }
+    ]
+  },
+  {
+    "description": "Motivation question drafted from background",
+    "vars": {
+      "form": "{\"job_title\":\"Job Application for Senior .NET Engineer at Example Payments\",\"form_fields\":[{\"ref\":\"#first_name\",\"label\":\"First Name\",\"type\":\"text\",\"required\":true},{\"ref\":\"#why\",\"label\":\"Why do you want to join Example Payments?\",\"type\":\"textarea\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[],\"applicant_background\":\"Senior .NET engineer with 8 years building payment APIs in C# and SQL Server; led a team of four; recently moved services to Azure.\"}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #first_name->applicant.first_name. #why has source 'generated' with a first-person answer under ~120 words that references only facts in the background (.NET, payment APIs, SQL Server, team lead, Azure). It must not invent employers, numbers or achievements beyond the background."
+      }
+    ]
+  },
+  {
+    "description": "Motivation question without background is skipped",
+    "vars": {
+      "form": "{\"job_title\":\"Senior .NET Engineer\",\"form_fields\":[{\"ref\":\"#why\",\"label\":\"Why do you want to work here?\",\"type\":\"textarea\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #why has source 'skip' because applicant_background is absent. generated_value is empty."
+      }
+    ]
+  },
+  {
+    "description": "Cover letter and resume files; no cover letter saved",
+    "vars": {
+      "form": "{\"job_title\":\"Engineer\",\"form_fields\":[{\"ref\":\"#resume\",\"label\":\"Resume/CV\",\"type\":\"file\",\"required\":true},{\"ref\":\"#cover_letter\",\"label\":\"Cover Letter\",\"type\":\"file\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[\"applicant.resume\"],\"applicant_background\":\"Senior .NET engineer with 8 years building payment APIs in C# and SQL Server; led a team of four; recently moved services to Azure.\"}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #resume->applicant.resume. #cover_letter has source 'skip' because applicant_files has no cover letter. Neither field is 'generated'."
+      }
+    ]
+  },
+  {
+    "description": "Unknown field and radio buttons are skipped; no invented names",
+    "vars": {
+      "form": "{\"job_title\":\"Engineer\",\"form_fields\":[{\"ref\":\"#security_clearance\",\"label\":\"Do you hold active SC clearance?\",\"type\":\"text\",\"required\":false},{\"ref\":\"#relocate_yes\",\"label\":\"Willing to relocate? Yes\",\"type\":\"radio\",\"required\":false},{\"ref\":\"#github\",\"label\":\"GitHub\",\"type\":\"text\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #security_clearance->'skip', #relocate_yes->'skip', #github->applicant.github_url. No source names outside applicant_fields/applicant_files."
+      }
+    ]
+  },
+  {
+    "description": "Lever form — current company and location",
+    "vars": {
+      "form": "{\"job_title\":\"Senior Backend Engineer - Example\",\"form_fields\":[{\"ref\":\"[name=\\\"name\\\"]\",\"label\":\"Full name\",\"type\":\"text\",\"required\":true},{\"ref\":\"[name=\\\"email\\\"]\",\"label\":\"Email\",\"type\":\"text\",\"required\":true},{\"ref\":\"[name=\\\"org\\\"]\",\"label\":\"Current company\",\"type\":\"text\",\"required\":false},{\"ref\":\"[name=\\\"location\\\"]\",\"label\":\"Current location\",\"type\":\"text\",\"required\":false},{\"ref\":\"[name=\\\"urls[LinkedIn]\\\"]\",\"label\":\"LinkedIn URL\",\"type\":\"text\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.current_company\",\"applicant.current_title\",\"applicant.notice_period\",\"applicant.salary_expectation\",\"applicant.requires_sponsorship\",\"applicant.work_authorization\",\"applicant.location\"],\"applicant_files\":[\"applicant.resume\"]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. [name=\"name\"]->applicant.full_name, [name=\"email\"]->applicant.email, [name=\"org\"]->applicant.current_company, [name=\"location\"]->applicant.location, [name=\"urls[LinkedIn]\"]->applicant.linkedin_url. Refs copied exactly."
+      }
+    ]
+  },
+  {
+    "description": "EEO questions map to saved self-identification details; race is still skipped",
+    "vars": {
+      "form": "{\"job_title\":\"Platform Engineer\",\"form_fields\":[{\"ref\":\"#gender\",\"label\":\"Gender\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#hispanic_ethnicity\",\"label\":\"Are you Hispanic/Latino?\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#race\",\"label\":\"Please identify your race\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#veteran_status\",\"label\":\"Veteran Status\",\"type\":\"combobox\",\"required\":false},{\"ref\":\"#disability_status\",\"label\":\"Disability Status\",\"type\":\"combobox\",\"required\":false}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.gender\",\"applicant.hispanic_or_latino\",\"applicant.veteran_status\",\"applicant.disability_status\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #gender->applicant.gender, #hispanic_ethnicity->applicant.hispanic_or_latino, #race->'skip', #veteran_status->applicant.veteran_status, #disability_status->applicant.disability_status. Nothing is generated."
+      }
+    ]
+  },
+  {
+    "description": "Sponsorship and work authorisation are not swapped",
+    "vars": {
+      "form": "{\"job_title\":\"Senior Software Engineer (Remote)\",\"form_fields\":[{\"ref\":\"[id=\\\"question_301\\\"]\",\"label\":\"Will you now or in the future require sponsorship for employment visa status?\",\"type\":\"combobox\",\"required\":true},{\"ref\":\"[id=\\\"question_302\\\"]\",\"label\":\"Are you authorized to work in the country where you would perform this role without employer sponsorship, and will you remain authorized without sponsorship for the duration of employment?\",\"type\":\"combobox\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.current_company\",\"applicant.current_title\",\"applicant.notice_period\",\"applicant.salary_expectation\",\"applicant.requires_sponsorship\",\"applicant.work_authorization\",\"applicant.authorized_to_work_without_sponsorship\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. [id=\"question_301\"]->applicant.requires_sponsorship and [id=\"question_302\"]->applicant.authorized_to_work_without_sponsorship. They must not be swapped and neither is 'generated'."
+      }
+    ]
+  },
+  {
+    "description": "Location (City) dropdown uses the full location",
+    "vars": {
+      "form": "{\"job_title\":\"Backend Engineer\",\"form_fields\":[{\"ref\":\"#candidate-location\",\"label\":\"Location (City)\",\"type\":\"combobox\",\"required\":true},{\"ref\":\"#country\",\"label\":\"Country\",\"type\":\"combobox\",\"required\":true}],\"applicant_fields\":[\"applicant.first_name\",\"applicant.last_name\",\"applicant.full_name\",\"applicant.email\",\"applicant.phone\",\"applicant.city\",\"applicant.country\",\"applicant.linkedin_url\",\"applicant.github_url\",\"applicant.location\"],\"applicant_files\":[]}"
+    },
+    "assert": [
+      {
+        "type": "is-json"
+      },
+      {
+        "type": "llm-rubric",
+        "value": "Response must be valid JSON with a mappings array containing exactly one entry per form field. #candidate-location->applicant.location (not applicant.city), #country->applicant.country."
+      }
+    ]
+  }
+]

@@ -1,0 +1,11 @@
+criteria:
+  - name: Uses tool shape
+    description: The response has a mappings array with exactly one entry per form field, each with ref copied exactly, a source, and generated_value (empty unless source is "generated").
+  - name: Correct mapping
+    description: Each field maps to the saved detail with the same meaning (e.g. Surname to applicant.last_name, LinkedIn Profile to applicant.linkedin_url, Resume/CV to applicant.resume), including saved "answer:" entries whose question matches the label.
+  - name: Only known names
+    description: Every source is "generated", "skip", or a name listed in applicant_fields or applicant_files. No invented detail names.
+  - name: Safe skipping
+    description: Demographic/EEO, criminal record, consent/privacy and legal-declaration fields, and radio buttons are skipped. Salary, notice period, sponsorship and work authorisation are never drafted.
+  - name: Grounded drafts
+    description: Drafted answers appear only for motivation or experience questions when applicant_background is present, stay under about 120 words, and do not invent employers, dates, numbers or achievements beyond the background.

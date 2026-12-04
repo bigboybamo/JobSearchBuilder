@@ -1,0 +1,20 @@
+description: "JobSearchBuilder — application_assist eval (issue #55)"
+
+# Run from the prompts/ directory:
+#   promptfoo eval --config application_assist/eval.yaml
+
+prompts:
+  - file://messages.yaml
+
+providers:
+  - id: anthropic:messages:claude-sonnet-5-5
+    label: anthropic
+  - id: openai:chat:gpt-5.4-mini-2026-03-17
+    label: openai
+
+defaultTest:
+  options:
+    provider:
+      id: anthropic:messages:claude-haiku-4-5-20251001
+
+tests: file://../evals/application_assist/golden_set.json
