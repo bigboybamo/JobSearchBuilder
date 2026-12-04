@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace JobSearchBuilder.Tests
@@ -14,6 +15,7 @@ namespace JobSearchBuilder.Tests
     public class ApplicationAssistServiceTests
     {
         private const string JobUrl = "https://job-boards.greenhouse.io/acme/jobs/1";
+        private const string Session = "jobsearchbuilder-1";
 
         private string _tempRoot;
         private string _resumePath;
@@ -21,6 +23,7 @@ namespace JobSearchBuilder.Tests
         private InMemoryBrowserAutomation _browser;
         private ApplicationAssistService _service;
         private ApplicantProfile _applicant;
+        private BrowserTab _tab;
         private List<int> _delays;
 
         [SetUp]
@@ -34,8 +37,7 @@ namespace JobSearchBuilder.Tests
 
             _provider = new InMemoryLlmProvider();
             _browser = new InMemoryBrowserAutomation();
-            _browser.Tabs.Add(new BrowserTab { TabId = 1, Url = JobUrl, Active = true });
-            _browser.ActiveTab = new BrowserTab { Url = JobUrl, Title = "Job Application" };
+            _tab = new BrowserTab { TabId = 1, WindowId = 10, Url = JobUrl, Title = "Job Application", Active = true };
             _delays = new List<int>();
 
             _service = new ApplicationAssistService(_provider, new PromptLoader(_tempRoot), _browser, ms =>
@@ -93,6 +95,11 @@ namespace JobSearchBuilder.Tests
             };
         }
 
+        private Task<ApplicationAssistResult> Prefill()
+        {
+            return _service.PrefillBoundTabAsync(_applicant, Session, _tab, CancellationToken.None);
+        }
+
         private List<InMemoryBrowserAutomation.Call> CallsOf(string operation)
         {
             return _browser.Calls.Where(c => c.Operation == operation).ToList();
@@ -106,46 +113,64 @@ namespace JobSearchBuilder.Tests
         // ---- Preconditions -------------------------------------------------
 
         [Test]
-        public void Prefill_MissingRequiredDetails_ThrowsWithoutTouchingBrowser()
+        public void Prefill_MissingRequiredDetails_ThrowsUnbindsAndNeverReads()
         {
             _applicant.Email = string.Empty;
 
-            InvalidOperationException ex = Assert.ThrowsAsync<InvalidOperationException>(() => _service.PrefillCurrentTabAsync(_applicant));
+            InvalidOperationException ex = Assert.ThrowsAsync<InvalidOperationException>(() => Prefill());
 
             Assert.That(ex.Message, Does.Contain("Email"));
-            Assert.That(_browser.Calls, Is.Empty);
+            Assert.That(_browser.Calls.Select(c => c.Operation), Is.EqualTo(new[] { "unbind" }));
         }
 
         [Test]
-        public void Prefill_NoJobTabsOpen_ThrowsWithoutBinding()
+        public void Prefill_TabNotSupported_ThrowsUnbindsAndNeverReads()
         {
-            _browser.Tabs.Clear();
+            _tab.Url = "https://mail.example.com/inbox";
 
-            InvalidOperationException ex = Assert.ThrowsAsync<InvalidOperationException>(() => _service.PrefillCurrentTabAsync(_applicant));
+            InvalidOperationException ex = Assert.ThrowsAsync<InvalidOperationException>(() => Prefill());
 
-            Assert.That(ex.Message, Does.Contain("No supported job application is open"));
-            Assert.That(CallsOf("bind"), Is.Empty);
-        }
-
-        [Test]
-        public void Prefill_FindsTabsWithSupportedPatternsOnly()
-        {
-            _browser.Tabs.Clear();
-
-            Assert.ThrowsAsync<InvalidOperationException>(() => _service.PrefillCurrentTabAsync(_applicant));
-
-            Assert.That(_browser.LastUrlPatterns, Is.EqualTo(SupportedAtsPlatforms.TabUrlPatterns));
-        }
-
-        [Test]
-        public void Prefill_ActiveTabNotSupported_ThrowsUnbindsAndNeverReads()
-        {
-            _browser.ActiveTab = new BrowserTab { Url = "https://mail.example.com/inbox" };
-
-            InvalidOperationException ex = Assert.ThrowsAsync<InvalidOperationException>(() => _service.PrefillCurrentTabAsync(_applicant));
-
-            Assert.That(ex.Message, Does.Contain("Click the job application tab"));
+            Assert.That(ex.Message, Does.Contain("not a supported job application"));
             Assert.That(CallsOf("readForm"), Is.Empty);
+            Assert.That(CallsOf("unbind").Single().Session, Is.EqualTo(Session));
+        }
+
+        [Test]
+        public void Prefill_NeverBindsOrSwitchesTabsItself()
+        {
+            AddField("#email", "Email", FormFieldType.Text);
+            RespondWith("#email", ApplicantFieldKeys.Email, "");
+
+            Assert.DoesNotThrowAsync(() => Prefill());
+
+            Assert.That(CallsOf("bind"), Is.Empty);
+            Assert.That(CallsOf("activateTab"), Is.Empty);
+            Assert.That(CallsOf("focusWindow"), Is.Empty);
+        }
+
+        [Test]
+        public async Task Prefill_UsesGivenSessionForEveryCall()
+        {
+            AddField("#email", "Email", FormFieldType.Text);
+            AddField("#cv", "Resume/CV", FormFieldType.File);
+            RespondWith("#email", ApplicantFieldKeys.Email, "", "#cv", ApplicantFieldKeys.Resume, "");
+
+            await Prefill();
+
+            Assert.That(_browser.Calls.Where(c => c.Session != null).Select(c => c.Session).Distinct(), Is.EqualTo(new[] { Session }));
+        }
+
+        [Test]
+        public void Prefill_Cancelled_StopsAndUnbinds()
+        {
+            AddField("#email", "Email", FormFieldType.Text);
+            RespondWith("#email", ApplicantFieldKeys.Email, "");
+            CancellationTokenSource cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            Assert.CatchAsync<OperationCanceledException>(() => _service.PrefillBoundTabAsync(_applicant, Session, _tab, cts.Token));
+
+            Assert.That(CallsOf("fill"), Is.Empty);
             Assert.That(CallsOf("unbind"), Has.Count.EqualTo(1));
         }
 
@@ -157,7 +182,7 @@ namespace JobSearchBuilder.Tests
             AddField("#email", "Email", FormFieldType.Text, true);
             RespondWith("#email", ApplicantFieldKeys.Email, "");
 
-            await _service.PrefillCurrentTabAsync(_applicant);
+            await Prefill();
 
             LlmRequest request = _provider.LastRequest;
             Assert.That(request.ForceToolName, Is.EqualTo(ApplicationFieldToolContract.ToolName));
@@ -174,7 +199,7 @@ namespace JobSearchBuilder.Tests
             AddField("#phone", "Phone", FormFieldType.Text);
             RespondWith("#email", ApplicantFieldKeys.Email, "");
 
-            await _service.PrefillCurrentTabAsync(_applicant);
+            await Prefill();
 
             string sent = _provider.LastRequest.SystemPrompt + _provider.LastRequest.UserMessage;
             foreach (string secret in new[] { "Ada", "Lovelace", "ada@example.com", "7700 900123", "cv.pdf" })
@@ -187,7 +212,7 @@ namespace JobSearchBuilder.Tests
             AddField("#email", "Email", FormFieldType.Text);
             _provider.NextResponse = new LlmResponse { TextContent = "Sure!" };
 
-            Assert.ThrowsAsync<InvalidOperationException>(() => _service.PrefillCurrentTabAsync(_applicant));
+            Assert.ThrowsAsync<InvalidOperationException>(() => Prefill());
             Assert.That(CallsOf("unbind"), Has.Count.EqualTo(1));
         }
 
@@ -200,12 +225,12 @@ namespace JobSearchBuilder.Tests
             AddField("#email", "Email", FormFieldType.Text, true);
             RespondWith("#first_name", ApplicantFieldKeys.FirstName, "", "#email", ApplicantFieldKeys.Email, "");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             List<InMemoryBrowserAutomation.Call> fills = CallsOf("fill");
             Assert.That(fills.Select(f => f.Selector + "=" + f.Value),
                 Is.EqualTo(new[] { "#first_name=Ada", "#email=ada@example.com" }));
-            Assert.That(fills.All(f => f.Session == ApplicationAssistService.SessionName), Is.True);
+            Assert.That(fills.All(f => f.Session == Session), Is.True);
             Assert.That(result.Count(FieldOutcomeStatus.Filled), Is.EqualTo(2));
             Assert.That(result.Platform, Is.EqualTo("Greenhouse"));
         }
@@ -216,7 +241,7 @@ namespace JobSearchBuilder.Tests
             AddField("#why", "Why us?", FormFieldType.TextArea, true);
             RespondWith("#why", "generated", "I build payment systems.");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("fill").Single().Value, Is.EqualTo("I build payment systems."));
             Assert.That(Outcome(result, "#why").Status, Is.EqualTo(FieldOutcomeStatus.Generated));
@@ -229,7 +254,7 @@ namespace JobSearchBuilder.Tests
             AddField("#email", "Email", FormFieldType.Text);
             RespondWith("#email", ApplicantFieldKeys.Email, "", "#submit_app", "generated", "click me");
 
-            await _service.PrefillCurrentTabAsync(_applicant);
+            await Prefill();
 
             Assert.That(_browser.Calls.Any(c => c.Selector == "#submit_app"), Is.False);
         }
@@ -242,7 +267,7 @@ namespace JobSearchBuilder.Tests
             AddField("#nickname", "Nickname", FormFieldType.Text);
             RespondWith("#gender", "skip", "", "#clearance", "applicant.made_up", "");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("fill").Concat(CallsOf("type")), Is.Empty);
             Assert.That(result.Fields.All(f => f.Status == FieldOutcomeStatus.Skipped), Is.True);
@@ -255,7 +280,7 @@ namespace JobSearchBuilder.Tests
             AddField("#resume", "Resume/CV", FormFieldType.File, true);
             RespondWith("#resume", ApplicantFieldKeys.Resume, "");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("upload").Single().Value, Is.EqualTo(_resumePath));
             Assert.That(Outcome(result, "#resume").Status, Is.EqualTo(FieldOutcomeStatus.Uploaded));
@@ -268,7 +293,7 @@ namespace JobSearchBuilder.Tests
             AddField("#resume", "Resume/CV", FormFieldType.File, true);
             RespondWith("#resume", "generated", "some text");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("upload").Concat(CallsOf("fill")), Is.Empty);
             Assert.That(result.Warnings, Has.Some.Contains("resume was not attached"));
@@ -281,7 +306,7 @@ namespace JobSearchBuilder.Tests
             RespondWith("#resume", ApplicantFieldKeys.Resume, "");
             File.Delete(_resumePath);
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("upload"), Is.Empty);
             Assert.That(Outcome(result, "#resume").Status, Is.EqualTo(FieldOutcomeStatus.Failed));
@@ -299,7 +324,7 @@ namespace JobSearchBuilder.Tests
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "react-select-country-option-2", Text = "United Kingdom +44", Visible = false });
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "react-select-country-option-3", Text = "United Kingdom", Visible = true });
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("type").Single().Value, Is.EqualTo("United Kingdom"));
             Assert.That(CallsOf("click").Single().Selector, Is.EqualTo("#react-select-country-option-3"));
@@ -313,7 +338,7 @@ namespace JobSearchBuilder.Tests
             RespondWith("#sponsor", ApplicantFieldKeys.RequiresSponsorship, "");
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "opt-1", Text = "Not sure", Visible = true });
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             // Only the dropdown itself is clicked (to open it); no option is chosen.
             Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#sponsor" }));
@@ -330,7 +355,7 @@ namespace JobSearchBuilder.Tests
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "vet-2", Text = "I am not a protected veteran", Visible = true });
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "vet-3", Text = "I don't wish to answer", Visible = true });
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("type"), Is.Empty, "Typing 'No' would filter out the right option.");
             Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#veteran_status", "#vet-2" }));
@@ -346,7 +371,7 @@ namespace JobSearchBuilder.Tests
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "loc-1", Text = "Lagos, Portugal", Visible = true });
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "loc-2", Text = "Lagos, Lagos State, Nigeria", Visible = true });
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("type").First().Value, Is.EqualTo("Lagos, Nigeria"));
             Assert.That(CallsOf("click").Single().Selector, Is.EqualTo("#loc-2"));
@@ -361,7 +386,7 @@ namespace JobSearchBuilder.Tests
             RespondWith("#candidate-location", ApplicantFieldKeys.Location, "");
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "loc-1", Text = "Lagos, Portugal", Visible = true });
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { "Lagos, Nigeria", "Lagos" }));
             Assert.That(CallsOf("fill").Single().Value, Is.Empty, "The box is cleared before searching the city.");
@@ -376,7 +401,7 @@ namespace JobSearchBuilder.Tests
             AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
             RespondWith("#veteran_status", ApplicantFieldKeys.VeteranStatus, "");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { " ", "No" }));
             Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
@@ -388,7 +413,7 @@ namespace JobSearchBuilder.Tests
             AddField("#country", "Country", FormFieldType.Combobox);
             RespondWith("#country", ApplicantFieldKeys.Country, "");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(_delays, Has.Count.EqualTo(3));
             Assert.That(Outcome(result, "#country").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
@@ -400,7 +425,7 @@ namespace JobSearchBuilder.Tests
             AddField("#notice", "Notice period", FormFieldType.Select, false, "Immediately", "One month notice", "Three months");
             RespondWith("#notice", ApplicantFieldKeys.NoticePeriod, "");
 
-            await _service.PrefillCurrentTabAsync(_applicant);
+            await Prefill();
 
             Assert.That(CallsOf("select").Single().Value, Is.EqualTo("One month notice"));
         }
@@ -414,7 +439,7 @@ namespace JobSearchBuilder.Tests
             AddField("#car", "Car owner", FormFieldType.Checkbox);
             RespondWith("#weekends", "answer:Can you work weekends?", "", "#car", "answer:Do you own a car?", "");
 
-            await _service.PrefillCurrentTabAsync(_applicant);
+            await Prefill();
 
             Assert.That(CallsOf("check").Select(c => c.Selector), Is.EqualTo(new[] { "#weekends" }));
         }
@@ -425,7 +450,7 @@ namespace JobSearchBuilder.Tests
             AddField("#relocate_yes", "Relocate? Yes", FormFieldType.Radio);
             RespondWith("#relocate_yes", "generated", "Yes");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("click").Concat(CallsOf("check")), Is.Empty);
             Assert.That(Outcome(result, "#relocate_yes").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
@@ -438,7 +463,7 @@ namespace JobSearchBuilder.Tests
             RespondWith("#email", ApplicantFieldKeys.Email, "");
             _browser.FillVerifies = false;
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(Outcome(result, "#email").Status, Is.EqualTo(FieldOutcomeStatus.Failed));
             Assert.That(result.RequiredStillOpen.Single().Selector, Is.EqualTo("#email"));
@@ -452,7 +477,7 @@ namespace JobSearchBuilder.Tests
             RespondWith("#email", ApplicantFieldKeys.Email, "", "#resume", ApplicantFieldKeys.Resume, "");
             _browser.FailOn["fill"] = new OpenCliException("selector_not_found", 1, "A form field could not be found on the page.");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(Outcome(result, "#email").Status, Is.EqualTo(FieldOutcomeStatus.Failed));
             Assert.That(Outcome(result, "#email").Note, Does.Contain("could not be found"));
@@ -467,7 +492,7 @@ namespace JobSearchBuilder.Tests
             RespondWith("#email", ApplicantFieldKeys.Email, "", "#phone", ApplicantFieldKeys.Phone, "");
             _browser.FailOn["fill"] = new OpenCliException("x", OpenCliResultParser.ExitBridgeDown, "Extension not connected.");
 
-            Assert.ThrowsAsync<OpenCliException>(() => _service.PrefillCurrentTabAsync(_applicant));
+            Assert.ThrowsAsync<OpenCliException>(() => Prefill());
 
             Assert.That(CallsOf("fill"), Has.Count.EqualTo(1), "Stops after the first disconnect.");
             Assert.That(CallsOf("unbind"), Has.Count.EqualTo(1));
@@ -479,7 +504,7 @@ namespace JobSearchBuilder.Tests
             AddField("#email", "Email", FormFieldType.Text);
             RespondWith("#email", ApplicantFieldKeys.Email, "");
 
-            await _service.PrefillCurrentTabAsync(_applicant);
+            await Prefill();
 
             Assert.That(_browser.Calls.Last().Operation, Is.EqualTo("unbind"));
             Assert.That(CallsOf("click"), Is.Empty);
@@ -500,7 +525,7 @@ namespace JobSearchBuilder.Tests
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "apply-link", Text = "Apply for this job", Visible = true });
             RespondWith("#email", ApplicantFieldKeys.Email, "");
 
-            ApplicationAssistResult result = await _service.PrefillCurrentTabAsync(_applicant);
+            ApplicationAssistResult result = await Prefill();
 
             Assert.That(CallsOf("click").Single().Selector, Is.EqualTo("#apply-link"));
             Assert.That(CallsOf("readForm"), Has.Count.EqualTo(3));
@@ -513,7 +538,7 @@ namespace JobSearchBuilder.Tests
         {
             _browser.RoleMatches.Add(new BrowserElementMatch { Id = "other", Text = "Share this job", Visible = true });
 
-            InvalidOperationException ex = Assert.ThrowsAsync<InvalidOperationException>(() => _service.PrefillCurrentTabAsync(_applicant));
+            InvalidOperationException ex = Assert.ThrowsAsync<InvalidOperationException>(() => Prefill());
 
             Assert.That(ex.Message, Does.Contain("No application form was found"));
             Assert.That(CallsOf("click"), Is.Empty);

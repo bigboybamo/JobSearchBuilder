@@ -21,6 +21,15 @@ namespace JobSearchBuilder.Services
         private const string HiddenPageMessage = "requires a visible browser page";
         private const string CodeValueMismatch = "value_mismatch";
 
+        // "browser state" lists only elements within this many pixels of the viewport, so
+        // long pages are read in steps. A step below the covered height leaves no gaps.
+        private const int SnapshotReachPixels = 2000;
+        private const int FormScrollStepPixels = 3000;
+        private const int MaxFormScanReads = 10;
+
+        private const string ScrollInfoScript = "(() => ({ top: Math.round(window.scrollY), viewport: window.innerHeight,"
+            + " height: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0) }))()";
+
         private readonly ICommandRunner _runner;
         private readonly OpenCliSettings _settings;
 
@@ -73,7 +82,12 @@ namespace JobSearchBuilder.Services
             return status;
         }
 
-        public async Task<List<BrowserTab>> FindTabsAsync(IList<string> urlPatterns)
+        public Task<List<BrowserTab>> FindTabsAsync(IList<string> urlPatterns)
+        {
+            return FindTabsAsync(urlPatterns, false);
+        }
+
+        public async Task<List<BrowserTab>> FindTabsAsync(IList<string> urlPatterns, bool lastFocusedWindowOnly)
         {
             if (urlPatterns == null || urlPatterns.Count == 0)
                 throw new ArgumentException("At least one URL pattern is required; tabs are never queried unscoped.", "urlPatterns");
@@ -87,15 +101,11 @@ namespace JobSearchBuilder.Services
             if (patterns.Count == 0)
                 throw new ArgumentException("At least one non-empty URL pattern is required.", "urlPatterns");
 
-            string queryJson = new JArray(new JObject(new JProperty("url", patterns))).ToString(Formatting.None);
+            JObject query = new JObject(new JProperty("url", patterns));
+            if (lastFocusedWindowOnly)
+                query.Add("lastFocusedWindow", true);
 
-            List<string> args = new List<string> { "browser", "chrome", "call" };
-            AddProfile(args);
-            args.Add("--");
-            args.Add("tabs.query");
-            args.Add(queryJson);
-
-            JToken data = await RunAsync("browser chrome call tabs.query", args).ConfigureAwait(false);
+            JToken data = await RunChromeCallAsync("tabs.query", new JArray(query)).ConfigureAwait(false);
 
             List<BrowserTab> tabs = new List<BrowserTab>();
             JArray items = data as JArray;
@@ -116,6 +126,18 @@ namespace JobSearchBuilder.Services
             return tabs;
         }
 
+        public async Task ActivateTabAsync(long tabId)
+        {
+            if (tabId <= 0) throw new ArgumentOutOfRangeException("tabId", "A browser tab id is required.");
+            await RunChromeCallAsync("tabs.update", new JArray(tabId, new JObject(new JProperty("active", true)))).ConfigureAwait(false);
+        }
+
+        public async Task FocusWindowAsync(long windowId)
+        {
+            if (windowId <= 0) throw new ArgumentOutOfRangeException("windowId", "A browser window id is required.");
+            await RunChromeCallAsync("windows.update", new JArray(windowId, new JObject(new JProperty("focused", true)))).ConfigureAwait(false);
+        }
+
         public async Task<BrowserTab> BindActiveTabAsync(string session)
         {
             JToken data = await RunPageCommandAsync("browser bind", "bind", session, null, null).ConfigureAwait(false);
@@ -133,7 +155,42 @@ namespace JobSearchBuilder.Services
             await RunPageCommandAsync("browser unbind", "unbind", session, null, null).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Reads the form's fields. "browser state" only reports elements near the viewport,
+        /// so a page taller than that is read in steps from the top, then scrolled back to
+        /// where it was and read once more, and the results are merged.
+        /// </summary>
         public async Task<FormSnapshot> ReadFormAsync(string session)
+        {
+            JObject scroll = await TryGetScrollInfoAsync(session).ConfigureAwait(false);
+            int top = ReadInt(scroll, "top");
+            int viewport = ReadInt(scroll, "viewport");
+            int height = ReadInt(scroll, "height");
+
+            bool fitsInOneRead = scroll == null || viewport <= 0 || height <= 0
+                || (top - SnapshotReachPixels <= 0 && top + viewport + SnapshotReachPixels >= height);
+            if (fitsInOneRead)
+                return await ReadSnapshotAsync(session).ConfigureAwait(false);
+
+            List<FormSnapshot> scan = new List<FormSnapshot>();
+            for (int position = 0; scan.Count < MaxFormScanReads; position += FormScrollStepPixels)
+            {
+                await ScrollToAsync(session, position).ConfigureAwait(false);
+                scan.Add(await ReadSnapshotAsync(session).ConfigureAwait(false));
+                if (position + viewport + SnapshotReachPixels >= height)
+                    break;
+            }
+
+            // Back to where the user left the page. The last read is the one whose numeric
+            // refs stay valid for filling.
+            await ScrollToAsync(session, top).ConfigureAwait(false);
+            FormSnapshot final = await ReadSnapshotAsync(session).ConfigureAwait(false);
+
+            AppLog.Debug(LogComponent, "browser state", "Read a long page in " + (scan.Count + 1) + " steps.");
+            return FormSnapshotParser.Merge(scan, final);
+        }
+
+        private async Task<FormSnapshot> ReadSnapshotAsync(string session)
         {
             JToken data = await RunPageCommandAsync("browser state", "state", session, null, null).ConfigureAwait(false);
             JObject root = data as JObject ?? new JObject();
@@ -143,6 +200,37 @@ namespace JobSearchBuilder.Services
             if (!string.IsNullOrWhiteSpace(url))
                 snapshot.Url = url;
             return snapshot;
+        }
+
+        /// <summary>Scroll position and page size, or null when the page could not be asked.</summary>
+        private async Task<JObject> TryGetScrollInfoAsync(string session)
+        {
+            try
+            {
+                JToken data = await RunPageCommandAsync("browser eval (scroll info)", "eval", session, null,
+                    new List<string> { ScrollInfoScript }).ConfigureAwait(false);
+                return data as JObject;
+            }
+            catch (OpenCliException ex)
+            {
+                if (ex.ExitCode == OpenCliResultParser.ExitBridgeDown || ex.ExitCode == OpenCliResultParser.ExitTimeout
+                    || ex.Code == OpenCliException.CodeTimeout)
+                    throw;
+                // Fall back to a single read of what is near the viewport.
+                return null;
+            }
+        }
+
+        /// <summary>The script that scrolls the page instantly to one position; only the number varies.</summary>
+        public static string BuildScrollToScript(int top)
+        {
+            return "(() => { window.scrollTo({ top: " + Math.Max(0, top) + ", left: window.scrollX, behavior: 'instant' }); return { top: Math.round(window.scrollY) }; })()";
+        }
+
+        private Task<JToken> ScrollToAsync(string session, int top)
+        {
+            return RunPageCommandAsync("browser eval (scroll)", "eval", session, null,
+                new List<string> { BuildScrollToScript(top) });
         }
 
         public async Task<bool> FillAsync(string session, string selector, string value)
@@ -321,6 +409,16 @@ namespace JobSearchBuilder.Services
                 throw new OpenCliException("upload_failed", 0, "The file could not be attached to the form. Attach it manually in Edge.");
         }
 
+        private Task<JToken> RunChromeCallAsync(string method, JArray positionalArgs)
+        {
+            List<string> args = new List<string> { "browser", "chrome", "call" };
+            AddProfile(args);
+            args.Add("--");
+            args.Add(method);
+            args.Add(positionalArgs.ToString(Formatting.None));
+            return RunAsync("browser chrome call " + method, args);
+        }
+
         private Task<JToken> RunPageCommandAsync(
             string operation,
             string subcommand,
@@ -391,6 +489,12 @@ namespace JobSearchBuilder.Services
         {
             JToken token = root[key];
             return token != null && token.Type == JTokenType.Boolean && (bool)token;
+        }
+
+        private static int ReadInt(JObject root, string key)
+        {
+            JToken token = root == null ? null : root[key];
+            return token != null && token.Type == JTokenType.Integer ? (int)token : 0;
         }
 
         private static long ReadLong(JObject root, string key)

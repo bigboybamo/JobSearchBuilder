@@ -43,6 +43,74 @@ namespace JobSearchBuilder.Services
             "hidden", "submit", "button", "reset", "image", "search"
         };
 
+        /// <summary>
+        /// Combines snapshots of one page read at several scroll positions. <paramref name="scan"/>
+        /// runs top to bottom; <paramref name="final"/> is the last read, the only one whose
+        /// numeric-ref selectors are still valid, so ref-only fields are taken from it alone.
+        /// Fields keep page order, each listed once.
+        /// </summary>
+        public static FormSnapshot Merge(IList<FormSnapshot> scan, FormSnapshot final)
+        {
+            if (final == null) throw new ArgumentNullException("final");
+
+            FormSnapshot merged = new FormSnapshot { Url = final.Url, Title = final.Title };
+            List<FormField> ordered = new List<FormField>();
+            Dictionary<string, int> indexBySelector = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            foreach (FormSnapshot snapshot in scan ?? new List<FormSnapshot>())
+            {
+                if (snapshot == null)
+                    continue;
+                if (merged.Title.Length == 0)
+                    merged.Title = snapshot.Title ?? string.Empty;
+
+                foreach (FormField field in snapshot.Fields)
+                {
+                    if (IsSnapshotRef(field.Selector) || indexBySelector.ContainsKey(field.Selector))
+                        continue;
+                    indexBySelector[field.Selector] = ordered.Count;
+                    ordered.Add(field);
+                }
+            }
+
+            // Final fields replace their scanned copies; new ones go after the previous final field.
+            int insertAt = 0;
+            foreach (FormField field in final.Fields)
+            {
+                int existing;
+                if (!IsSnapshotRef(field.Selector) && indexBySelector.TryGetValue(field.Selector, out existing))
+                {
+                    ordered[existing] = field;
+                    insertAt = existing + 1;
+                    continue;
+                }
+
+                ordered.Insert(insertAt, field);
+                for (int i = insertAt; i < ordered.Count; i++)
+                {
+                    if (!IsSnapshotRef(ordered[i].Selector))
+                        indexBySelector[ordered[i].Selector] = i;
+                }
+                insertAt++;
+            }
+
+            merged.Fields.AddRange(ordered);
+            return merged;
+        }
+
+        /// <summary>True for numeric refs, which are only valid for the snapshot they came from.</summary>
+        public static bool IsSnapshotRef(string selector)
+        {
+            if (string.IsNullOrEmpty(selector))
+                return false;
+            foreach (char c in selector)
+            {
+                if (!char.IsDigit(c))
+                    return false;
+            }
+            return true;
+        }
+
         public static FormSnapshot Parse(string snapshot)
         {
             FormSnapshot result = new FormSnapshot();

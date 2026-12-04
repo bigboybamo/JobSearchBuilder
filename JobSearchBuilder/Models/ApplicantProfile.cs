@@ -98,6 +98,15 @@ namespace JobSearchBuilder.Models
             StandardAnswers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
 
+        /// <summary>A copy that can be changed (e.g. a per-job sponsorship answer) without touching this one.</summary>
+        public ApplicantProfile Clone()
+        {
+            ApplicantProfile copy = (ApplicantProfile)MemberwiseClone();
+            copy.StandardAnswers = new Dictionary<string, string>(
+                StandardAnswers ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+            return copy;
+        }
+
         public string FullName
         {
             get { return ((FirstName ?? string.Empty).Trim() + " " + (LastName ?? string.Empty).Trim()).Trim(); }

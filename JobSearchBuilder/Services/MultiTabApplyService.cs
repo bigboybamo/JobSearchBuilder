@@ -1,0 +1,215 @@
+using JobSearchBuilder.Interfaces;
+using JobSearchBuilder.Models;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace JobSearchBuilder.Services
+{
+    /// <summary>
+    /// Pre-fills several job application tabs the user chose. OpenCLI can only attach to the
+    /// tab in front, so each chosen tab is brought to the front once, attached to its own
+    /// session and filled in the background while the next one is attached. Nothing is submitted.
+    /// </summary>
+    /// <remarks>
+    /// OpenCLI refuses to switch or focus a window that holds an attached tab, so tabs are
+    /// attached window by window, starting with the window already in front.
+    /// </remarks>
+    public class MultiTabApplyService
+    {
+        private const string LogComponent = "ApplyAssist";
+
+        public const string TabChangedMessage = "Edge changed tabs while attaching. Try this tab again.";
+
+        private readonly IBrowserAutomation _browser;
+        private readonly ApplicationAssistService _assist;
+
+        public MultiTabApplyService(IBrowserAutomation browser, ApplicationAssistService assist)
+        {
+            if (browser == null) throw new ArgumentNullException("browser");
+            if (assist == null) throw new ArgumentNullException("assist");
+
+            _browser = browser;
+            _assist = assist;
+        }
+
+        /// <summary>
+        /// Attaches and fills every requested tab. Never throws for a single tab: each one
+        /// ends as Done, Failed or Cancelled through <paramref name="progress"/>.
+        /// </summary>
+        public async Task RunAsync(
+            ApplicantProfile applicant,
+            IList<TabApplyRequest> requests,
+            IProgress<TabApplyProgress> progress,
+            CancellationToken cancellationToken)
+        {
+            if (applicant == null) throw new ArgumentNullException("applicant");
+            if (requests == null) throw new ArgumentNullException("requests");
+
+            List<TabApplyRequest> chosen = requests.Where(r => r != null && r.Tab != null && r.Tab.TabId > 0).ToList();
+            foreach (TabApplyRequest request in chosen)
+                Report(progress, request.Tab.TabId, TabApplyState.Queued, null, null);
+
+            AppLog.Info(LogComponent, "MultiTab", "Started for " + chosen.Count + " tab(s).");
+
+            long currentWindow = await GetFrontWindowIdAsync().ConfigureAwait(false);
+
+            // Stable sort: the window in front first, then the others in the order chosen.
+            List<IGrouping<long, TabApplyRequest>> windows = chosen
+                .GroupBy(r => r.Tab.WindowId)
+                .OrderBy(g => g.Key == currentWindow ? 0 : 1)
+                .ToList();
+
+            List<Task> fills = new List<Task>();
+            foreach (IGrouping<long, TabApplyRequest> window in windows)
+            {
+                foreach (TabApplyRequest request in window)
+                {
+                    long tabId = request.Tab.TabId;
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        Report(progress, tabId, TabApplyState.Cancelled, null, null);
+                        continue;
+                    }
+
+                    Report(progress, tabId, TabApplyState.Attaching, null, null);
+                    string session = ApplicationAssistService.SessionFor(tabId);
+
+                    BrowserTab bound;
+                    try
+                    {
+                        if (window.Key > 0 && window.Key != currentWindow)
+                        {
+                            await _browser.FocusWindowAsync(window.Key).ConfigureAwait(false);
+                            currentWindow = window.Key;
+                        }
+
+                        bound = await AttachAsync(tabId, session).ConfigureAwait(false);
+                    }
+                    catch (OpenCliException ex)
+                    {
+                        AppLog.Warning(LogComponent, "MultiTab", "Attach failed. Code: " + ex.Code + ", exit code: " + ex.ExitCode + ".");
+                        Report(progress, tabId, TabApplyState.Failed, ex.Message, null);
+                        continue;
+                    }
+
+                    if (bound == null)
+                    {
+                        AppLog.Warning(LogComponent, "MultiTab", "Attach failed: the tab in front changed.");
+                        Report(progress, tabId, TabApplyState.Failed, TabChangedMessage, null);
+                        continue;
+                    }
+
+                    Report(progress, tabId, TabApplyState.Filling, null, null);
+                    fills.Add(FillAsync(CopyFor(applicant, request), session, bound, progress, cancellationToken));
+                }
+            }
+
+            await Task.WhenAll(fills).ConfigureAwait(false);
+            AppLog.Info(LogComponent, "MultiTab", "Finished for " + chosen.Count + " tab(s).");
+        }
+
+        /// <summary>
+        /// Brings the tab to the front and attaches the session to it. Returns null, with the
+        /// session detached, when a different tab ended up attached (the user clicked in Edge).
+        /// </summary>
+        private async Task<BrowserTab> AttachAsync(long tabId, string session)
+        {
+            await _browser.ActivateTabAsync(tabId).ConfigureAwait(false);
+            BrowserTab bound = await _browser.BindActiveTabAsync(session).ConfigureAwait(false);
+
+            List<BrowserTab> front = await _browser.FindTabsAsync(SupportedAtsPlatforms.TabUrlPatterns, true).ConfigureAwait(false);
+            BrowserTab active = front.FirstOrDefault(t => t.Active);
+            if (active != null && active.TabId == tabId && SameUrl(active.Url, bound.Url))
+            {
+                active.Title = string.IsNullOrEmpty(bound.Title) ? active.Title : bound.Title;
+                return active;
+            }
+
+            await UnbindQuietlyAsync(session).ConfigureAwait(false);
+            return null;
+        }
+
+        private async Task FillAsync(
+            ApplicantProfile applicant,
+            string session,
+            BrowserTab tab,
+            IProgress<TabApplyProgress> progress,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                ApplicationAssistResult result = await _assist.PrefillBoundTabAsync(applicant, session, tab, cancellationToken).ConfigureAwait(false);
+                Report(progress, tab.TabId, TabApplyState.Done, null, result);
+            }
+            catch (OperationCanceledException)
+            {
+                Report(progress, tab.TabId, TabApplyState.Cancelled, null, null);
+            }
+            catch (OpenCliException ex)
+            {
+                AppLog.Warning(LogComponent, "MultiTab", "Fill failed. Code: " + ex.Code + ", exit code: " + ex.ExitCode + ".");
+                Report(progress, tab.TabId, TabApplyState.Failed, ex.Message, null);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Expected stops (no form, wrong page, missing details) carry a user-facing message.
+                AppLog.Warning(LogComponent, "MultiTab", "Fill stopped: " + ex.Message);
+                Report(progress, tab.TabId, TabApplyState.Failed, ex.Message, null);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(LogComponent, "MultiTab", "Fill failed.", ex);
+                Report(progress, tab.TabId, TabApplyState.Failed, "Could not fill this application: " + ex.Message, null);
+            }
+        }
+
+        private async Task<long> GetFrontWindowIdAsync()
+        {
+            try
+            {
+                List<BrowserTab> front = await _browser.FindTabsAsync(SupportedAtsPlatforms.TabUrlPatterns, true).ConfigureAwait(false);
+                return front.Select(t => t.WindowId).FirstOrDefault();
+            }
+            catch (OpenCliException)
+            {
+                // Unknown: every window is then focused before its first tab, which still works.
+                return 0;
+            }
+        }
+
+        private async Task UnbindQuietlyAsync(string session)
+        {
+            try
+            {
+                await _browser.UnbindAsync(session).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Best effort: detaching never changes the user's tab.
+            }
+        }
+
+        private static ApplicantProfile CopyFor(ApplicantProfile applicant, TabApplyRequest request)
+        {
+            ApplicantProfile copy = applicant.Clone();
+            if (!string.IsNullOrWhiteSpace(request.SponsorshipAnswer))
+                copy.RequiresSponsorship = request.SponsorshipAnswer.Trim();
+            return copy;
+        }
+
+        private static bool SameUrl(string a, string b)
+        {
+            return string.Equals((a ?? string.Empty).TrimEnd('/'), (b ?? string.Empty).TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void Report(IProgress<TabApplyProgress> progress, long tabId, TabApplyState state, string message, ApplicationAssistResult result)
+        {
+            if (progress == null)
+                return;
+            progress.Report(new TabApplyProgress { TabId = tabId, State = state, Message = message ?? string.Empty, Result = result });
+        }
+    }
+}
