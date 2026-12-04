@@ -204,7 +204,11 @@ sqlcmd -S .\SQLEXPRESS -i JobSearchBuilder/Scripts/CreateTables.sql
 
 ## Git Workflow
 
-- **Main branch:** `master` (protected — no direct pushes)
+- **Main branch:** `master`, protected by the "Protect master" repository ruleset:
+  - changes go in through a pull request (no approving review required)
+  - the `build-and-test` CI check must pass (the branch does not have to be up to date with `master`)
+  - force pushes and deleting the branch are blocked
+  - repository admins (the owner) can bypass it. Claude must still never push to `master` directly: always use a branch and a PR.
 - **Branch naming:** `feature/{short-description}` (e.g. `feature/Timezone`, `feature/newSearches`)
 - **Commit messages:** plain English, descriptive (e.g. `Add Timezone Implementation`, `New searches`)
 - **Pull requests:** always target `master`
@@ -435,5 +439,5 @@ A `Bulk Describe` dialog accepts multiple plain English descriptions (one per li
 - Leave prompt text inline in C# — it belongs in `/prompts/*.xml`
 
 
-*Last updated: 2026-04-06*  
+*Last updated: 2026-12-04*  
 *Maintained by: bigboybamo*
