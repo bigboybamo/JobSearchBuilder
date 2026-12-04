@@ -94,6 +94,7 @@ namespace JobSearchBuilder.Services
             openCli.Profile = (string)node["Profile"] ?? string.Empty;
             openCli.EdgeProfileDirectory = (string)node["EdgeProfileDirectory"] ?? string.Empty;
             openCli.TimeoutSeconds = ReadInt(node, "TimeoutSeconds", 1, openCli.TimeoutSeconds);
+            openCli.MaxParallelFills = ReadInt(node, "MaxParallelFills", 1, openCli.MaxParallelFills);
             return openCli;
         }
 
@@ -357,6 +358,8 @@ namespace JobSearchBuilder.Services
     /// <see cref="Profile"/> is passed as --profile to pin commands to one browser profile.
     /// <see cref="EdgeProfileDirectory"/> (e.g. "Profile 2", shown as the last part of
     /// "Profile path" on edge://version) makes Open in Google use that Edge profile.
+    /// <see cref="MaxParallelFills"/> is how many browser operations may run at once when
+    /// several tabs are filled together; 1 makes them take turns.
     /// </summary>
     public class OpenCliSettings
     {
@@ -365,6 +368,7 @@ namespace JobSearchBuilder.Services
         public string Profile { get; set; }
         public string EdgeProfileDirectory { get; set; }
         public int TimeoutSeconds { get; set; }
+        public int MaxParallelFills { get; set; }
 
         public OpenCliSettings()
         {
@@ -373,6 +377,7 @@ namespace JobSearchBuilder.Services
             Profile = string.Empty;
             EdgeProfileDirectory = string.Empty;
             TimeoutSeconds = 60;
+            MaxParallelFills = 1;
         }
     }
 

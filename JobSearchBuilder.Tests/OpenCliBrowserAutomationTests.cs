@@ -71,6 +71,54 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
+        public async Task FindTabsAsync_LastFocusedWindowOnly_AddsWindowFilterToScopedQuery()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":[]}");
+
+            await _automation.FindTabsAsync(new[] { "*://jobs.lever.co/*" }, true);
+
+            Assert.That(_runner.LastArguments, Is.EqualTo(new[]
+            {
+                "browser", "chrome", "call", "--", "tabs.query",
+                "[{\"url\":[\"*://jobs.lever.co/*\"],\"lastFocusedWindow\":true}]"
+            }));
+        }
+
+        [Test]
+        public async Task ActivateTabAsync_TabId_CallsTabsUpdateWithActiveOnly()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"id\":1900869206,\"active\":true}}");
+
+            await _automation.ActivateTabAsync(1900869206L);
+
+            Assert.That(_runner.LastArguments, Is.EqualTo(new[]
+            {
+                "browser", "chrome", "call", "--", "tabs.update", "[1900869206,{\"active\":true}]"
+            }));
+        }
+
+        [Test]
+        public async Task FocusWindowAsync_WindowId_CallsWindowsUpdateWithFocusedOnly()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"id\":1900869065,\"focused\":true}}");
+
+            await _automation.FocusWindowAsync(1900869065L);
+
+            Assert.That(_runner.LastArguments, Is.EqualTo(new[]
+            {
+                "browser", "chrome", "call", "--", "windows.update", "[1900869065,{\"focused\":true}]"
+            }));
+        }
+
+        [Test]
+        public void ActivateTabAsync_NoTabId_ThrowsWithoutRunningCommand()
+        {
+            Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _automation.ActivateTabAsync(0));
+            Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _automation.FocusWindowAsync(0));
+            Assert.That(_runner.LastArguments, Is.Null);
+        }
+
+        [Test]
         public void FindTabsAsync_NoPatterns_ThrowsWithoutRunningCommand()
         {
             Assert.ThrowsAsync<ArgumentException>(() => _automation.FindTabsAsync(new List<string>()));
@@ -218,6 +266,7 @@ namespace JobSearchBuilder.Tests
         [Test]
         public async Task ReadFormAsync_StateOutput_ParsesFields()
         {
+            _runner.Enqueue(ScrollInfo(0, 900, 2400));
             _runner.Enqueue("{\"ok\":true,\"data\":{\"url\":\"https://job-boards.greenhouse.io/x/jobs/1\",\"snapshot\":\"url: https://job-boards.greenhouse.io/x/jobs/1\\ntitle: Apply\\n---\\n<label id=email-label for=email />\\nEmail\\n[9]<input id=email aria-required=true type=text />\"}}");
 
             FormSnapshot form = await _automation.ReadFormAsync(Session);
@@ -226,6 +275,77 @@ namespace JobSearchBuilder.Tests
             Assert.That(form.Url, Is.EqualTo("https://job-boards.greenhouse.io/x/jobs/1"));
             Assert.That(form.Fields.Single().Selector, Is.EqualTo("#email"));
             Assert.That(form.Fields.Single().Label, Is.EqualTo("Email"));
+        }
+
+        private static string ScrollInfo(int top, int viewport, int height)
+        {
+            return "{\"ok\":true,\"data\":{\"top\":" + top + ",\"viewport\":" + viewport + ",\"height\":" + height + "}}";
+        }
+
+        private static string StateWith(params string[] inputIds)
+        {
+            string lines = string.Join("\n", inputIds.Select((id, i) => "[" + (i + 1) + "]<input id=" + id + " aria-label=" + id + " type=text />"));
+            return "{\"ok\":true,\"data\":{\"url\":\"https://job-boards.greenhouse.io/x/jobs/1\",\"snapshot\":\"url: https://job-boards.greenhouse.io/x/jobs/1\ntitle: Apply\n---\n" + lines + "\"}}";
+        }
+
+        [Test]
+        public async Task ReadFormAsync_ShortPage_ReadsOnceWithoutScrolling()
+        {
+            _runner.Enqueue(ScrollInfo(0, 900, 2900));
+            _runner.Enqueue(StateWith("email"));
+
+            await _automation.ReadFormAsync(Session);
+
+            Assert.That(_runner.Invocations.Select(a => a[1]), Is.EqualTo(new[] { "eval", "state" }));
+        }
+
+        [Test]
+        public async Task ReadFormAsync_LongPage_ReadsInStepsRestoresScrollAndMerges()
+        {
+            // 8800 px page, user scrolled to 1500: fields far below are outside OpenCLI's reach.
+            _runner.Enqueue(ScrollInfo(1500, 900, 8800));
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"top\":0}}");
+            _runner.Enqueue(StateWith("first_name", "last_name"));
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"top\":3000}}");
+            _runner.Enqueue(StateWith("last_name", "email", "phone"));
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"top\":6000}}");
+            _runner.Enqueue(StateWith("phone", "veteran_status"));
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"top\":1500}}");
+            _runner.Enqueue(StateWith("first_name", "last_name", "email"));
+
+            FormSnapshot form = await _automation.ReadFormAsync(Session);
+
+            Assert.That(_runner.Invocations.Select(a => a[1]), Is.EqualTo(new[]
+            {
+                "eval", "eval", "state", "eval", "state", "eval", "state", "eval", "state"
+            }));
+            List<string> scrolls = _runner.Invocations.Where(a => a[1] == "eval").Skip(1).Select(a => a.Last()).ToList();
+            Assert.That(scrolls, Is.EqualTo(new[]
+            {
+                OpenCliBrowserAutomation.BuildScrollToScript(0),
+                OpenCliBrowserAutomation.BuildScrollToScript(3000),
+                OpenCliBrowserAutomation.BuildScrollToScript(6000),
+                OpenCliBrowserAutomation.BuildScrollToScript(1500)
+            }));
+            Assert.That(form.Fields.Select(f => f.Selector),
+                Is.EqualTo(new[] { "#first_name", "#last_name", "#email", "#phone", "#veteran_status" }));
+        }
+
+        [Test]
+        public async Task ReadFormAsync_ScrollInfoFails_FallsBackToSingleRead()
+        {
+            _runner.Enqueue("{\"ok\":false,\"error\":{\"code\":\"COMMAND_EXEC\",\"message\":\"eval blocked\"}}", 1);
+            _runner.Enqueue(StateWith("email"));
+
+            FormSnapshot form = await _automation.ReadFormAsync(Session);
+
+            Assert.That(form.Fields.Single().Selector, Is.EqualTo("#email"));
+        }
+
+        [Test]
+        public void BuildScrollToScript_NegativeTop_ClampsToZero()
+        {
+            Assert.That(OpenCliBrowserAutomation.BuildScrollToScript(-50), Does.Contain("top: 0,"));
         }
 
         [Test]

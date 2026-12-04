@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace JobSearchBuilder.Services
@@ -22,7 +23,8 @@ namespace JobSearchBuilder.Services
     /// </remarks>
     public class ApplicationAssistService
     {
-        public const string SessionName = "jobsearchbuilder";
+        /// <summary>Prefix of the OpenCLI session names; each tab gets its own session.</summary>
+        public const string SessionPrefix = "jobsearchbuilder-";
 
         private const string PromptName = "application_assist";
         private const string PromptVersion = "v2";
@@ -78,32 +80,42 @@ namespace JobSearchBuilder.Services
             _delay = delay ?? (milliseconds => Task.Delay(milliseconds));
         }
 
-        public async Task<ApplicationAssistResult> PrefillCurrentTabAsync(ApplicantProfile applicant)
+        /// <summary>The OpenCLI session name used for one browser tab.</summary>
+        public static string SessionFor(long tabId)
+        {
+            return SessionPrefix + tabId;
+        }
+
+        /// <summary>
+        /// Pre-fills the tab already bound to <paramref name="session"/> (see
+        /// <see cref="IBrowserAutomation.BindActiveTabAsync"/>), then detaches the session.
+        /// <paramref name="tab"/> is the tab that was bound; its URL decides the platform.
+        /// </summary>
+        public async Task<ApplicationAssistResult> PrefillBoundTabAsync(
+            ApplicantProfile applicant,
+            string session,
+            BrowserTab tab,
+            CancellationToken cancellationToken)
         {
             if (applicant == null) throw new ArgumentNullException("applicant");
-
-            List<string> missing = ApplicantProfileValidator.GetMissingForApplying(applicant);
-            if (missing.Count > 0)
-                throw new InvalidOperationException("Add these to My Details first: " + string.Join(", ", missing) + ".");
-
-            // Scoped to supported job hosts only; never queries the user's other tabs.
-            List<BrowserTab> jobTabs = await _browser.FindTabsAsync(SupportedAtsPlatforms.TabUrlPatterns).ConfigureAwait(false);
-            if (jobTabs.Count == 0)
-                throw new InvalidOperationException("No supported job application is open in Edge. Open a "
-                    + SupportedAtsPlatforms.SupportedNames + " job posting, then try again.");
+            if (string.IsNullOrWhiteSpace(session)) throw new ArgumentException("Session name is required.", "session");
+            if (tab == null) throw new ArgumentNullException("tab");
 
             Stopwatch stopwatch = Stopwatch.StartNew();
-            BrowserTab tab = await _browser.BindActiveTabAsync(SessionName).ConfigureAwait(false);
             try
             {
+                List<string> missing = ApplicantProfileValidator.GetMissingForApplying(applicant);
+                if (missing.Count > 0)
+                    throw new InvalidOperationException("Add these to My Details first: " + string.Join(", ", missing) + ".");
+
                 string platform = SupportedAtsPlatforms.Detect(tab.Url);
                 if (platform.Length == 0)
-                    throw new InvalidOperationException("The tab in front is not a supported job application. "
-                        + "Click the job application tab in Edge, then try again.");
+                    throw new InvalidOperationException("This tab is not a supported job application. Open a "
+                        + SupportedAtsPlatforms.SupportedNames + " job posting, then try again.");
 
                 ApplicationAssistResult result = new ApplicationAssistResult { Platform = platform, Url = tab.Url };
 
-                FormSnapshot form = await ReadFormRevealingIfNeededAsync().ConfigureAwait(false);
+                FormSnapshot form = await ReadFormRevealingIfNeededAsync(session).ConfigureAwait(false);
                 if (form.Fields.Count == 0)
                     throw new InvalidOperationException("No application form was found on this page. "
                         + "Click Apply on the job posting, then try again.");
@@ -112,8 +124,9 @@ namespace JobSearchBuilder.Services
                 if (!string.IsNullOrWhiteSpace(form.Url))
                     result.Url = form.Url;
 
+                cancellationToken.ThrowIfCancellationRequested();
                 List<FieldMapping> mappings = await MapFieldsAsync(form, applicant).ConfigureAwait(false);
-                await ApplyMappingsAsync(form, mappings, applicant, result).ConfigureAwait(false);
+                await ApplyMappingsAsync(session, form, mappings, applicant, result, cancellationToken).ConfigureAwait(false);
 
                 AppLog.Info(LogComponent, "Prefill", "Completed in " + stopwatch.ElapsedMilliseconds + " ms. Platform: " + platform
                     + ", fields: " + result.Fields.Count
@@ -128,7 +141,7 @@ namespace JobSearchBuilder.Services
             {
                 try
                 {
-                    await _browser.UnbindAsync(SessionName).ConfigureAwait(false);
+                    await _browser.UnbindAsync(session).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -138,20 +151,20 @@ namespace JobSearchBuilder.Services
             }
         }
 
-        private async Task<FormSnapshot> ReadFormRevealingIfNeededAsync()
+        private async Task<FormSnapshot> ReadFormRevealingIfNeededAsync(string session)
         {
-            FormSnapshot form = await _browser.ReadFormAsync(SessionName).ConfigureAwait(false);
+            FormSnapshot form = await _browser.ReadFormAsync(session).ConfigureAwait(false);
             if (form.Fields.Count > 0)
                 return form;
 
             // Description-only page: Lever links to /apply, Ashby has an "Application" tab.
-            if (!await ClickApplyAsync().ConfigureAwait(false))
+            if (!await ClickApplyAsync(session).ConfigureAwait(false))
                 return form;
 
             for (int attempt = 0; attempt < FormReadRetries; attempt++)
             {
                 await _delay(FormReadRetryDelayMs).ConfigureAwait(false);
-                form = await _browser.ReadFormAsync(SessionName).ConfigureAwait(false);
+                form = await _browser.ReadFormAsync(session).ConfigureAwait(false);
                 if (form.Fields.Count > 0)
                     return form;
             }
@@ -159,17 +172,17 @@ namespace JobSearchBuilder.Services
             return form;
         }
 
-        private async Task<bool> ClickApplyAsync()
+        private async Task<bool> ClickApplyAsync(string session)
         {
             List<BrowserElementMatch> candidates = new List<BrowserElementMatch>();
-            candidates.AddRange(await _browser.FindByRoleAsync(SessionName, "link").ConfigureAwait(false));
-            candidates.AddRange(await _browser.FindByRoleAsync(SessionName, "button").ConfigureAwait(false));
+            candidates.AddRange(await _browser.FindByRoleAsync(session, "link").ConfigureAwait(false));
+            candidates.AddRange(await _browser.FindByRoleAsync(session, "button").ConfigureAwait(false));
 
             BrowserElementMatch apply = candidates.FirstOrDefault(c => c.Visible && IsApplyText(c.Text));
             if (apply == null)
                 return false;
 
-            await _browser.ClickAsync(SessionName, ToSelector(apply)).ConfigureAwait(false);
+            await _browser.ClickAsync(session, ToSelector(apply)).ConfigureAwait(false);
             return true;
         }
 
@@ -213,10 +226,12 @@ namespace JobSearchBuilder.Services
         }
 
         private async Task ApplyMappingsAsync(
+            string session,
             FormSnapshot form,
             List<FieldMapping> mappings,
             ApplicantProfile applicant,
-            ApplicationAssistResult result)
+            ApplicationAssistResult result,
+            CancellationToken cancellationToken)
         {
             HashSet<string> knownSelectors = new HashSet<string>(form.Fields.Select(f => f.Selector), StringComparer.Ordinal);
             Dictionary<string, FieldMapping> mappingBySelector = new Dictionary<string, FieldMapping>(StringComparer.Ordinal);
@@ -240,6 +255,7 @@ namespace JobSearchBuilder.Services
 
             foreach (FormField field in form.Fields)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 ApplicationFieldOutcome outcome = new ApplicationFieldOutcome
                 {
                     Selector = field.Selector,
@@ -251,7 +267,7 @@ namespace JobSearchBuilder.Services
                 if (!mappingBySelector.TryGetValue(field.Selector, out mapping))
                     SetOutcome(outcome, FieldOutcomeStatus.Skipped, "Not matched to any of your details.");
                 else
-                    await ApplyOneAsync(field, mapping, values, files, outcome).ConfigureAwait(false);
+                    await ApplyOneAsync(session, field, mapping, values, files, outcome).ConfigureAwait(false);
 
                 result.Fields.Add(outcome);
             }
@@ -272,6 +288,7 @@ namespace JobSearchBuilder.Services
         }
 
         private async Task ApplyOneAsync(
+            string session,
             FormField field,
             FieldMapping mapping,
             Dictionary<string, string> values,
@@ -289,7 +306,7 @@ namespace JobSearchBuilder.Services
             {
                 if (field.FieldType == FormFieldType.File)
                 {
-                    await ApplyFileAsync(field, source, files, outcome).ConfigureAwait(false);
+                    await ApplyFileAsync(session, field, source, files, outcome).ConfigureAwait(false);
                     return;
                 }
 
@@ -311,7 +328,7 @@ namespace JobSearchBuilder.Services
                 {
                     case FormFieldType.Text:
                     case FormFieldType.TextArea:
-                        bool verified = await _browser.FillAsync(SessionName, field.Selector, value).ConfigureAwait(false);
+                        bool verified = await _browser.FillAsync(session, field.Selector, value).ConfigureAwait(false);
                         if (verified)
                             SetOutcome(outcome, success, generated ? "Drafted by AI - please review." : string.Empty);
                         else
@@ -319,17 +336,17 @@ namespace JobSearchBuilder.Services
                         break;
 
                     case FormFieldType.Select:
-                        await ApplySelectAsync(field, value, success, outcome).ConfigureAwait(false);
+                        await ApplySelectAsync(session, field, value, success, outcome).ConfigureAwait(false);
                         break;
 
                     case FormFieldType.Combobox:
-                        await ApplyComboboxAsync(field, value, success, outcome).ConfigureAwait(false);
+                        await ApplyComboboxAsync(session, field, value, success, outcome).ConfigureAwait(false);
                         break;
 
                     case FormFieldType.Checkbox:
                         if (AffirmativeValues.Contains(value.Trim()))
                         {
-                            await _browser.CheckAsync(SessionName, field.Selector).ConfigureAwait(false);
+                            await _browser.CheckAsync(session, field.Selector).ConfigureAwait(false);
                             SetOutcome(outcome, success, string.Empty);
                         }
                         else
@@ -356,7 +373,7 @@ namespace JobSearchBuilder.Services
             }
         }
 
-        private async Task ApplyFileAsync(FormField field, string source, Dictionary<string, string> files, ApplicationFieldOutcome outcome)
+        private async Task ApplyFileAsync(string session, FormField field, string source, Dictionary<string, string> files, ApplicationFieldOutcome outcome)
         {
             string path;
             if (!files.TryGetValue(source, out path))
@@ -371,11 +388,11 @@ namespace JobSearchBuilder.Services
                 return;
             }
 
-            await _browser.UploadFileAsync(SessionName, field.Selector, path).ConfigureAwait(false);
+            await _browser.UploadFileAsync(session, field.Selector, path).ConfigureAwait(false);
             SetOutcome(outcome, FieldOutcomeStatus.Uploaded, Path.GetFileName(path));
         }
 
-        private async Task ApplySelectAsync(FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
+        private async Task ApplySelectAsync(string session, FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
         {
             string option = field.Options.Count > 0 ? MatchChoice(field.Options, value) : value;
             if (option == null)
@@ -384,11 +401,11 @@ namespace JobSearchBuilder.Services
                 return;
             }
 
-            await _browser.SelectAsync(SessionName, field.Selector, option).ConfigureAwait(false);
+            await _browser.SelectAsync(session, field.Selector, option).ConfigureAwait(false);
             SetOutcome(outcome, success, string.Empty);
         }
 
-        private async Task ApplyComboboxAsync(FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
+        private async Task ApplyComboboxAsync(string session, FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
         {
             BrowserElementMatch best = null;
 
@@ -397,15 +414,15 @@ namespace JobSearchBuilder.Services
                 // Yes/No/Decline answers are worded differently on every form ("I am not a
                 // protected veteran"), so open the whole list rather than typing a filter that
                 // would hide the right option.
-                await _browser.ClickAsync(SessionName, field.Selector).ConfigureAwait(false);
-                List<BrowserElementMatch> options = await ReadVisibleOptionsAsync().ConfigureAwait(false);
+                await _browser.ClickAsync(session, field.Selector).ConfigureAwait(false);
+                List<BrowserElementMatch> options = await ReadVisibleOptionsAsync(session).ConfigureAwait(false);
 
                 if (options.Count == 0)
                 {
                     // A click sent while Edge is covered may not open the list. A blank search
                     // (one space, which searchable dropdowns trim away) opens it with every option.
-                    await _browser.TypeAsync(SessionName, field.Selector, " ").ConfigureAwait(false);
-                    options = await ReadVisibleOptionsAsync().ConfigureAwait(false);
+                    await _browser.TypeAsync(session, field.Selector, " ").ConfigureAwait(false);
+                    options = await ReadVisibleOptionsAsync(session).ConfigureAwait(false);
                 }
 
                 best = PickOption(options, value);
@@ -414,8 +431,8 @@ namespace JobSearchBuilder.Services
             if (best == null)
             {
                 // Searchable dropdowns: type to filter, then click the best visible suggestion.
-                await _browser.TypeAsync(SessionName, field.Selector, value).ConfigureAwait(false);
-                best = PickOption(await ReadVisibleOptionsAsync().ConfigureAwait(false), value);
+                await _browser.TypeAsync(session, field.Selector, value).ConfigureAwait(false);
+                best = PickOption(await ReadVisibleOptionsAsync(session).ConfigureAwait(false), value);
             }
 
             int comma = value.IndexOf(',');
@@ -424,9 +441,9 @@ namespace JobSearchBuilder.Services
                 // Location search boxes often list "Lagos, Lagos State, Nigeria" for "Lagos" but
                 // nothing for "Lagos, Nigeria". Search the first part, but still require every
                 // word of the full value so "Lagos, Portugal" is never picked.
-                await _browser.FillAsync(SessionName, field.Selector, string.Empty).ConfigureAwait(false);
-                await _browser.TypeAsync(SessionName, field.Selector, value.Substring(0, comma).Trim()).ConfigureAwait(false);
-                best = PickOption(await ReadVisibleOptionsAsync().ConfigureAwait(false), value);
+                await _browser.FillAsync(session, field.Selector, string.Empty).ConfigureAwait(false);
+                await _browser.TypeAsync(session, field.Selector, value.Substring(0, comma).Trim()).ConfigureAwait(false);
+                best = PickOption(await ReadVisibleOptionsAsync(session).ConfigureAwait(false), value);
             }
 
             if (best == null)
@@ -435,16 +452,16 @@ namespace JobSearchBuilder.Services
                 return;
             }
 
-            await _browser.ClickAsync(SessionName, ToSelector(best)).ConfigureAwait(false);
+            await _browser.ClickAsync(session, ToSelector(best)).ConfigureAwait(false);
             SetOutcome(outcome, success, string.Empty);
         }
 
         /// <summary>Visible dropdown options, waiting briefly for options that load as you type.</summary>
-        private async Task<List<BrowserElementMatch>> ReadVisibleOptionsAsync()
+        private async Task<List<BrowserElementMatch>> ReadVisibleOptionsAsync(string session)
         {
             for (int attempt = 0; ; attempt++)
             {
-                List<BrowserElementMatch> options = (await _browser.FindByRoleAsync(SessionName, "option").ConfigureAwait(false))
+                List<BrowserElementMatch> options = (await _browser.FindByRoleAsync(session, "option").ConfigureAwait(false))
                     .Where(o => o.Visible && !(o.Id ?? string.Empty).StartsWith("iti-", StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 if (options.Count > 0 || attempt >= OptionReadRetries)

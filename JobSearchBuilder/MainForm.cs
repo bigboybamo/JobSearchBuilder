@@ -39,7 +39,7 @@ namespace JobSearchBuilder
         private bool _activeSuggIsExclude;
         private Panel _pnlReviewResult;
         private Button _btnReviewQuery;
-        private Button _btnApplyCurrentTab;
+        private Button _btnChooseTabs;
         private Button _btnDescribeRole;
         private Button _btnBulkDescribe;
         private Button _btnCopyFrom;
@@ -289,7 +289,7 @@ namespace JobSearchBuilder
 
             AddReviewQueryPanel();
             AddReviewQueryButton();
-            AddApplyCurrentTabButton();
+            AddChooseTabsButton();
 
             InitializeSectionLayout();
         }
@@ -743,11 +743,11 @@ namespace JobSearchBuilder
             flpPreviewButtons.Controls.Add(_btnReviewQuery);
         }
 
-        private void AddApplyCurrentTabButton()
+        private void AddChooseTabsButton()
         {
-            _btnApplyCurrentTab = new Button
+            _btnChooseTabs = new Button
             {
-                Text = "Apply to Current Tab",
+                Text = "Choose Tabs",
                 BackColor = Color.FromArgb(37, 99, 235),
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
@@ -756,8 +756,8 @@ namespace JobSearchBuilder
                 Size = new Size(160, 28),
                 Margin = new Padding(0, 0, 6, 0)
             };
-            _btnApplyCurrentTab.Click += btnApplyCurrentTab_Click;
-            flpPreviewButtons.Controls.Add(_btnApplyCurrentTab);
+            _btnChooseTabs.Click += btnChooseTabs_Click;
+            flpPreviewButtons.Controls.Add(_btnChooseTabs);
         }
 
         private async void LoadCountriesAsync()
@@ -1288,14 +1288,12 @@ namespace JobSearchBuilder
             }
         }
 
-        private async void btnApplyCurrentTab_Click(object sender, EventArgs e)
+        private void btnChooseTabs_Click(object sender, EventArgs e)
         {
-            const string title = "Apply to Current Tab";
-
             if (_provider == null)
             {
-                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Skipped: AI provider is unavailable.");
-                MessageBox.Show("AI provider is unavailable. Check your provider settings and API key.", title,
+                AppLog.Warning("ApplyAssist", "ChooseTabs", "Skipped: AI provider is unavailable.");
+                MessageBox.Show("AI provider is unavailable. Check your provider settings and API key.", ChooseTabsTitle,
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -1308,7 +1306,7 @@ namespace JobSearchBuilder
             catch (Exception ex)
             {
                 AppLog.Error("Applicant", "Load", "Could not load applicant details (" + ex.GetType().Name + ").");
-                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ex.Message, ChooseTabsTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -1317,22 +1315,10 @@ namespace JobSearchBuilder
             {
                 DialogResult openDetails = MessageBox.Show(
                     "Add your " + string.Join(", ", missing) + " in My Details before filling an application.\r\n\r\nOpen My Details now?",
-                    title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    ChooseTabsTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
                 if (openDetails == DialogResult.Yes)
                     btnMyDetails_Click(sender, EventArgs.Empty);
                 return;
-            }
-
-            if (applicant.AsksSponsorshipEachTime())
-            {
-                // Answered per job and used for this fill only; the saved setting stays "Ask each time".
-                DialogResult sponsorship = MessageBox.Show(
-                    "Will you need visa sponsorship for the job you are about to fill?\r\n\r\n"
-                    + "Yes or No answers \"require sponsorship\" questions on this form. Cancel stops.",
-                    title, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (sponsorship == DialogResult.Cancel)
-                    return;
-                applicant.RequiresSponsorship = sponsorship == DialogResult.Yes ? ApplicantProfile.ChoiceYes : ApplicantProfile.ChoiceNo;
             }
 
             OpenCliBrowserAutomation browser;
@@ -1342,50 +1328,12 @@ namespace JobSearchBuilder
             }
             catch (OpenCliException ex)
             {
-                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "OpenCLI unavailable. Code: " + ex.Code + ".");
-                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                AppLog.Warning("ApplyAssist", "ChooseTabs", "OpenCLI unavailable. Code: " + ex.Code + ".");
+                MessageBox.Show(ex.Message, ChooseTabsTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            string originalText = _btnApplyCurrentTab.Text;
-            _btnApplyCurrentTab.Enabled = false;
-            _btnApplyCurrentTab.Text = "Filling...";
-            Cursor previousCursor = Cursor.Current;
-            Cursor.Current = Cursors.WaitCursor;
-
-            Stopwatch stopwatch = Stopwatch.StartNew();
-            AppLog.Info("ApplyAssist", "ApplyCurrentTab", "Started. Provider: " + DescribeProvider(_provider));
-
-            try
-            {
-                ApplicationAssistService service = new ApplicationAssistService(_provider, _promptLoader, browser);
-                ApplicationAssistResult result = await service.PrefillCurrentTabAsync(applicant);
-                ShowApplyResultDialog(result);
-            }
-            catch (OpenCliException ex)
-            {
-                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Failed after " + stopwatch.ElapsedMilliseconds
-                    + " ms. OpenCLI code: " + ex.Code + ", exit code: " + ex.ExitCode + ".");
-                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-            catch (InvalidOperationException ex)
-            {
-                // Expected stops (no job tab, wrong tab, no form, missing details) carry a user-facing message.
-                AppLog.Warning("ApplyAssist", "ApplyCurrentTab", "Stopped after " + stopwatch.ElapsedMilliseconds + " ms: " + ex.Message);
-                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Error("ApplyAssist", "ApplyCurrentTab", "Failed after " + stopwatch.ElapsedMilliseconds + " ms.", ex);
-                MessageBox.Show("Could not fill the application.\r\n\r\n" + ex.Message, title,
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                Cursor.Current = previousCursor;
-                _btnApplyCurrentTab.Text = originalText;
-                _btnApplyCurrentTab.Enabled = true;
-            }
+            ShowChooseTabsPane(applicant, browser);
         }
 
         private string DescribeDefaultModel(ILlmProvider provider)
@@ -2788,7 +2736,7 @@ namespace JobSearchBuilder
             }
         }
 
-        private void ShowApplyResultDialog(ApplicationAssistResult result)
+        private void ShowApplyResultDialog(ApplicationAssistResult result, IWin32Window owner)
         {
             ApplicationAssistResult outcome = result ?? new ApplicationAssistResult();
 
@@ -2894,8 +2842,474 @@ namespace JobSearchBuilder
                 dialog.CancelButton = btnClose;
                 dialog.AcceptButton = btnClose;
 
-                dialog.ShowDialog(this);
+                dialog.ShowDialog(owner ?? this);
             }
+        }
+
+        private const string ChooseTabsTitle = "Choose Tabs";
+
+        /// <summary>One job tab listed in the Choose Tabs pane.</summary>
+        private class ChooseTabsRow
+        {
+            public BrowserTab Tab { get; set; }
+            public Panel Panel { get; set; }
+            public CheckBox Check { get; set; }
+            public ComboBox Sponsorship { get; set; }
+            public Label Status { get; set; }
+            public TabApplyState? State { get; set; }
+            public ApplicationAssistResult Result { get; set; }
+        }
+
+        /// <summary>
+        /// Lists the supported job tabs open in Edge and fills the ones the user ticks.
+        /// Nothing is submitted. Each chosen tab is brought to the front once to attach to it.
+        /// </summary>
+        private void ShowChooseTabsPane(ApplicantProfile applicant, IBrowserAutomation browser)
+        {
+            bool askSponsorship = applicant.AsksSponsorshipEachTime();
+            List<ChooseTabsRow> rows = new List<ChooseTabsRow>();
+            System.Threading.CancellationTokenSource running = null;
+            bool closeWhenStopped = false;
+
+            using (Form pane = new Form())
+            using (ToolTip tips = new ToolTip())
+            {
+                pane.Text = ChooseTabsTitle + " - fill several job applications";
+                pane.StartPosition = FormStartPosition.CenterParent;
+                pane.FormBorderStyle = FormBorderStyle.Sizable;
+                pane.MinimizeBox = false;
+                pane.Size = new Size(820, 540);
+                pane.MinimumSize = new Size(640, 360);
+                pane.Font = new Font("Segoe UI", 9f);
+
+                Label lblIntro = new Label
+                {
+                    Text = "Tick the job applications to fill. Edge switches to each chosen tab briefly to attach to it, "
+                         + "then filling carries on in the background. Nothing is submitted.\r\n"
+                         + "Searchable dropdowns on tabs that are not in front may be left for you to choose.",
+                    Dock = DockStyle.Top,
+                    Height = 52,
+                    Padding = new Padding(12, 8, 12, 4),
+                    ForeColor = Color.FromArgb(70, 70, 90)
+                };
+
+                FlowLayoutPanel list = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    AutoScroll = true,
+                    FlowDirection = FlowDirection.TopDown,
+                    WrapContents = false,
+                    BackColor = Color.White,
+                    Padding = new Padding(8)
+                };
+
+                Panel footer = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = Color.FromArgb(240, 242, 248) };
+                Button btnSelectAll = new Button { Text = "Select all", Size = new Size(90, 28), Location = new Point(12, 10) };
+                Button btnRefresh = new Button { Text = "Refresh", Size = new Size(90, 28), Location = new Point(108, 10) };
+                Label lblSummary = new Label { AutoSize = true, Location = new Point(208, 16), ForeColor = Color.FromArgb(90, 90, 110) };
+                Button btnApply = new Button
+                {
+                    Text = "Apply",
+                    Size = new Size(90, 28),
+                    BackColor = Color.FromArgb(37, 99, 235),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                    Enabled = false
+                };
+                Button btnClose = new Button { Text = "Close", Size = new Size(90, 28) };
+                footer.Controls.AddRange(new Control[] { btnSelectAll, btnRefresh, lblSummary, btnApply, btnClose });
+                footer.Resize += (s, e) =>
+                {
+                    btnClose.Location = new Point(footer.ClientSize.Width - btnClose.Width - 12, 10);
+                    btnApply.Location = new Point(btnClose.Left - btnApply.Width - 8, 10);
+                };
+
+                Func<int> rowWidth = () => Math.Max(400, list.ClientSize.Width - list.Padding.Horizontal - 4);
+                list.Resize += (s, e) =>
+                {
+                    foreach (ChooseTabsRow row in rows)
+                        row.Panel.Width = rowWidth();
+                };
+
+                Action updateSummary = () =>
+                {
+                    if (running != null)
+                        return;
+
+                    List<ChooseTabsRow> ticked = rows.Where(r => r.Check.Checked).ToList();
+                    bool answered = !askSponsorship || ticked.All(r => r.Sponsorship.SelectedIndex >= 0);
+                    if (ticked.Count == 0)
+                        lblSummary.Text = rows.Count + " job tab(s) found";
+                    else
+                        lblSummary.Text = ticked.Count + " selected - about " + ticked.Count + "-" + (ticked.Count * 3) + " cents of AI usage"
+                            + (answered ? string.Empty : " - answer sponsorship for each");
+                    btnApply.Enabled = ticked.Count > 0 && answered;
+                    btnSelectAll.Enabled = rows.Count > 0;
+                };
+
+                Action<bool> setEditable = editable =>
+                {
+                    foreach (ChooseTabsRow row in rows)
+                    {
+                        row.Check.Enabled = editable;
+                        if (row.Sponsorship != null)
+                            row.Sponsorship.Enabled = editable;
+                    }
+                    btnSelectAll.Enabled = editable && rows.Count > 0;
+                    btnRefresh.Enabled = editable;
+                };
+
+                Func<Task> loadTabs = async () =>
+                {
+                    foreach (ChooseTabsRow row in rows)
+                        row.Panel.Dispose();
+                    rows.Clear();
+                    list.Controls.Clear();
+                    lblSummary.Text = "Looking for job tabs in Edge...";
+                    btnApply.Enabled = false;
+                    btnRefresh.Enabled = false;
+
+                    List<BrowserTab> tabs;
+                    try
+                    {
+                        // Scoped to supported job hosts only; never lists the user's other tabs.
+                        tabs = await browser.FindTabsAsync(SupportedAtsPlatforms.TabUrlPatterns);
+                    }
+                    catch (Exception ex)
+                    {
+                        OpenCliException cliError = ex as OpenCliException;
+                        if (cliError != null)
+                            AppLog.Warning("ApplyAssist", "ChooseTabs", "Listing tabs failed. Code: " + cliError.Code + ", exit code: " + cliError.ExitCode + ".");
+                        else
+                            AppLog.Error("ApplyAssist", "ChooseTabs", "Listing tabs failed.", ex);
+                        if (!pane.IsDisposed)
+                        {
+                            lblSummary.Text = "Could not list the tabs in Edge.";
+                            btnRefresh.Enabled = true;
+                            MessageBox.Show(pane, ex.Message, ChooseTabsTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                        return;
+                    }
+
+                    if (pane.IsDisposed)
+                        return;
+
+                    btnRefresh.Enabled = true;
+                    if (tabs.Count == 0)
+                    {
+                        list.Controls.Add(new Label
+                        {
+                            Text = "No " + SupportedAtsPlatforms.SupportedNames + " job tabs are open in Edge. "
+                                 + "Open the job applications, then click Refresh.",
+                            AutoSize = true,
+                            Margin = new Padding(8),
+                            ForeColor = Color.FromArgb(90, 90, 110)
+                        });
+                    }
+
+                    foreach (BrowserTab tab in tabs)
+                    {
+                        ChooseTabsRow row = CreateChooseTabsRow(tab, askSponsorship, rowWidth());
+                        row.Check.CheckedChanged += (s, e) => updateSummary();
+                        if (row.Sponsorship != null)
+                            row.Sponsorship.SelectedIndexChanged += (s, e) => updateSummary();
+
+                        EventHandler openResult = (s, e) =>
+                        {
+                            if (row.Result != null)
+                                ShowApplyResultDialog(row.Result, pane);
+                        };
+                        row.Panel.Click += openResult;
+                        foreach (Control child in row.Panel.Controls)
+                        {
+                            if (child is Label)
+                                child.Click += openResult;
+                        }
+
+                        rows.Add(row);
+                        list.Controls.Add(row.Panel);
+                    }
+                    updateSummary();
+                };
+
+                btnSelectAll.Click += (s, e) =>
+                {
+                    bool tickAll = rows.Any(r => !r.Check.Checked);
+                    foreach (ChooseTabsRow row in rows)
+                        row.Check.Checked = tickAll;
+                };
+
+                btnRefresh.Click += async (s, e) => await loadTabs();
+                btnClose.Click += (s, e) => pane.Close();
+
+                btnApply.Click += async (s, e) =>
+                {
+                    List<ChooseTabsRow> chosen = rows.Where(r => r.Check.Checked).ToList();
+                    if (chosen.Count == 0)
+                        return;
+
+                    bool severalWindows = chosen.Select(r => r.Tab.WindowId).Distinct().Count() > 1;
+                    DialogResult confirm = MessageBox.Show(pane,
+                        "Fill " + chosen.Count + " job application(s)?\r\n\r\n"
+                        + "Edge will switch to each chosen tab once to attach to it"
+                        + (severalWindows ? ", and its windows may come to the front" : string.Empty) + ". "
+                        + "This uses about " + chosen.Count + "-" + (chosen.Count * 3) + " cents of AI usage.\r\n\r\n"
+                        + "Nothing is submitted: review each tab and submit it yourself.",
+                        ChooseTabsTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                    if (confirm != DialogResult.OK)
+                        return;
+
+                    running = new System.Threading.CancellationTokenSource();
+                    setEditable(false);
+                    btnApply.Enabled = false;
+                    btnApply.Text = "Filling...";
+                    lblSummary.Text = "Filling " + chosen.Count + " application(s)...";
+
+                    Dictionary<long, ChooseTabsRow> byTab = new Dictionary<long, ChooseTabsRow>();
+                    foreach (ChooseTabsRow row in rows)
+                    {
+                        row.Result = null;
+                        row.State = null;
+                        row.Panel.Cursor = Cursors.Default;
+                        row.Status.Text = string.Empty;
+                        tips.SetToolTip(row.Status, null);
+                    }
+                    foreach (ChooseTabsRow row in chosen)
+                        byTab[row.Tab.TabId] = row;
+
+                    List<TabApplyRequest> requests = chosen.Select(r => new TabApplyRequest
+                    {
+                        Tab = r.Tab,
+                        SponsorshipAnswer = askSponsorship ? (string)r.Sponsorship.SelectedItem : string.Empty
+                    }).ToList();
+
+                    Progress<TabApplyProgress> progress = new Progress<TabApplyProgress>(p =>
+                    {
+                        ChooseTabsRow row;
+                        if (byTab.TryGetValue(p.TabId, out row) && !row.Panel.IsDisposed)
+                            ShowTabProgress(row, p, tips);
+                    });
+
+                    GatedBrowserAutomation gated = new GatedBrowserAutomation(browser, Math.Max(1, _config.OpenCli.MaxParallelFills));
+                    MultiTabApplyService service = new MultiTabApplyService(gated, new ApplicationAssistService(_provider, _promptLoader, gated));
+
+                    Stopwatch stopwatch = Stopwatch.StartNew();
+                    AppLog.Info("ApplyAssist", "ChooseTabs", "Started for " + chosen.Count + " tab(s). Provider: " + DescribeProvider(_provider));
+                    try
+                    {
+                        await service.RunAsync(applicant, requests, progress, running.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLog.Error("ApplyAssist", "ChooseTabs", "Failed after " + stopwatch.ElapsedMilliseconds + " ms.", ex);
+                        if (!pane.IsDisposed)
+                            MessageBox.Show(pane, "Could not fill the applications.\r\n\r\n" + ex.Message, ChooseTabsTitle,
+                                MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    finally
+                    {
+                        running.Dispose();
+                        running = null;
+                    }
+
+                    if (pane.IsDisposed)
+                        return;
+
+                    // Progress reports are posted to this thread; let the last ones land first.
+                    await Task.Yield();
+
+                    int done = chosen.Count(r => r.State == TabApplyState.Done);
+                    int failed = chosen.Count(r => r.State == TabApplyState.Failed);
+                    int stopped = chosen.Count - done - failed;
+                    AppLog.Info("ApplyAssist", "ChooseTabs", "Finished in " + stopwatch.ElapsedMilliseconds + " ms. Done: " + done
+                        + ", failed: " + failed + ", stopped: " + stopped + ".");
+
+                    btnApply.Text = "Apply";
+                    setEditable(true);
+                    updateSummary();
+                    lblSummary.Text = done + " filled, " + failed + " failed" + (stopped > 0 ? ", " + stopped + " stopped" : string.Empty)
+                        + (done > 0 ? " - click a row to review its fields" : string.Empty);
+
+                    if (closeWhenStopped)
+                    {
+                        pane.Close();
+                        return;
+                    }
+                    if (severalWindows)
+                        pane.Activate();
+                };
+
+                pane.FormClosing += (s, e) =>
+                {
+                    if (running == null)
+                        return;
+
+                    e.Cancel = true;
+                    if (closeWhenStopped)
+                        return;
+
+                    DialogResult stop = MessageBox.Show(pane,
+                        "Stop filling? Tabs already filled stay as they are, and the rest are left untouched.",
+                        ChooseTabsTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (stop != DialogResult.Yes)
+                        return;
+
+                    closeWhenStopped = true;
+                    lblSummary.Text = "Stopping...";
+                    running.Cancel();
+                };
+
+                pane.Shown += async (s, e) => await loadTabs();
+
+                pane.Controls.Add(list);
+                pane.Controls.Add(lblIntro);
+                pane.Controls.Add(footer);
+                pane.CancelButton = btnClose;
+
+                pane.ShowDialog(this);
+            }
+        }
+
+        private static ChooseTabsRow CreateChooseTabsRow(BrowserTab tab, bool askSponsorship, int width)
+        {
+            ChooseTabsRow row = new ChooseTabsRow { Tab = tab };
+            row.Panel = new Panel
+            {
+                Width = width,
+                Height = 62,
+                Margin = new Padding(0, 0, 0, 4),
+                BackColor = Color.FromArgb(248, 250, 255)
+            };
+            Panel panel = row.Panel;
+            panel.Paint += (s, e) =>
+            {
+                using (Pen pen = new Pen(Color.FromArgb(205, 214, 230)))
+                    e.Graphics.DrawRectangle(pen, 0, 0, panel.Width - 1, panel.Height - 1);
+            };
+
+            const int statusWidth = 220;
+            const int sponsorshipWidth = 100;
+            int rightColumns = statusWidth + (askSponsorship ? sponsorshipWidth + 12 : 0) + 12;
+
+            row.Check = new CheckBox { AutoSize = true, Location = new Point(10, 22) };
+
+            string platform = SupportedAtsPlatforms.Detect(tab.Url);
+            Label lblTitle = new Label
+            {
+                Text = (platform.Length > 0 ? platform + " - " : string.Empty) + (string.IsNullOrWhiteSpace(tab.Title) ? "(untitled tab)" : tab.Title),
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(34, 9),
+                Size = new Size(width - 34 - rightColumns, 20),
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(30, 30, 50),
+                Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top
+            };
+            Label lblUrl = new Label
+            {
+                Text = tab.Url,
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(34, 31),
+                Size = new Size(width - 34 - rightColumns, 20),
+                Font = new Font("Segoe UI", 8.5f),
+                ForeColor = Color.FromArgb(110, 110, 130),
+                Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top
+            };
+
+            row.Status = new Label
+            {
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(width - statusWidth - 8, 6),
+                Size = new Size(statusWidth, 50),
+                Font = new Font("Segoe UI", 8.5f),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Anchor = AnchorStyles.Right | AnchorStyles.Top
+            };
+
+            panel.Controls.Add(row.Check);
+            panel.Controls.Add(lblTitle);
+            panel.Controls.Add(lblUrl);
+            panel.Controls.Add(row.Status);
+
+            if (askSponsorship)
+            {
+                int left = width - statusWidth - 8 - sponsorshipWidth - 12;
+                panel.Controls.Add(new Label
+                {
+                    Text = "Sponsorship?",
+                    AutoSize = true,
+                    Location = new Point(left, 8),
+                    Font = new Font("Segoe UI", 8f),
+                    ForeColor = Color.FromArgb(90, 90, 110),
+                    Anchor = AnchorStyles.Right | AnchorStyles.Top
+                });
+                row.Sponsorship = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Location = new Point(left, 28),
+                    Width = sponsorshipWidth,
+                    Anchor = AnchorStyles.Right | AnchorStyles.Top
+                };
+                row.Sponsorship.Items.AddRange(new object[] { ApplicantProfile.ChoiceYes, ApplicantProfile.ChoiceNo });
+                panel.Controls.Add(row.Sponsorship);
+            }
+
+            return row;
+        }
+
+        private static void ShowTabProgress(ChooseTabsRow row, TabApplyProgress progress, ToolTip tips)
+        {
+            row.State = progress.State;
+            string tip = null;
+            switch (progress.State)
+            {
+                case TabApplyState.Queued:
+                    row.Status.Text = "Waiting...";
+                    row.Status.ForeColor = Color.FromArgb(120, 120, 135);
+                    break;
+                case TabApplyState.Attaching:
+                    row.Status.Text = "Bringing to front...";
+                    row.Status.ForeColor = Color.FromArgb(37, 99, 235);
+                    break;
+                case TabApplyState.Filling:
+                    row.Status.Text = "Filling...";
+                    row.Status.ForeColor = Color.FromArgb(37, 99, 235);
+                    break;
+                case TabApplyState.Done:
+                    ApplicationAssistResult result = progress.Result ?? new ApplicationAssistResult();
+                    row.Result = result;
+                    row.Status.Text = DescribeTabOutcome(result);
+                    bool needsAttention = result.Warnings.Count > 0 || result.Count(FieldOutcomeStatus.Failed) > 0;
+                    row.Status.ForeColor = needsAttention ? Color.FromArgb(170, 95, 0) : Color.FromArgb(40, 130, 70);
+                    row.Panel.Cursor = Cursors.Hand;
+                    if (result.Warnings.Count > 0)
+                        tip = string.Join("\r\n", result.Warnings);
+                    break;
+                case TabApplyState.Failed:
+                    row.Status.Text = "Failed: " + progress.Message;
+                    row.Status.ForeColor = Color.FromArgb(175, 45, 45);
+                    tip = progress.Message;
+                    break;
+                default:
+                    row.Status.Text = "Stopped";
+                    row.Status.ForeColor = Color.FromArgb(120, 120, 135);
+                    break;
+            }
+            tips.SetToolTip(row.Status, tip);
+        }
+
+        private static string DescribeTabOutcome(ApplicationAssistResult result)
+        {
+            string counts = result.Count(FieldOutcomeStatus.Filled) + " filled - "
+                + result.Count(FieldOutcomeStatus.Generated) + " AI drafts - "
+                + result.Count(FieldOutcomeStatus.Uploaded) + " attached\r\n"
+                + result.Count(FieldOutcomeStatus.Skipped) + " left for you - "
+                + result.Count(FieldOutcomeStatus.Failed) + " failed";
+            string warnings = result.Warnings.Count > 0 ? result.Warnings.Count + " warning(s) - " : string.Empty;
+            return counts + "\r\n" + warnings + "click to review";
         }
 
         private static string DescribeFieldStatus(FieldOutcomeStatus status)

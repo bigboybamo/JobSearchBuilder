@@ -185,5 +185,55 @@ page_scroll: 4.7↑ 3.2↓
         {
             Assert.That(FormSnapshotParser.Parse(snapshot).Fields, Is.Empty);
         }
+
+        // ---- Merge -----------------------------------------------------------
+
+        private static FormSnapshot Snapshot(params string[] selectors)
+        {
+            FormSnapshot snapshot = new FormSnapshot { Title = "Apply" };
+            foreach (string selector in selectors)
+                snapshot.Fields.Add(new FormField { Selector = selector, Label = selector, FieldType = FormFieldType.Text });
+            return snapshot;
+        }
+
+        [Test]
+        public void Merge_OverlappingScans_KeepsPageOrderWithoutDuplicates()
+        {
+            FormSnapshot merged = FormSnapshotParser.Merge(
+                new[] { Snapshot("#first", "#last"), Snapshot("#last", "#email"), Snapshot("#email", "#phone") },
+                Snapshot("#first", "#last"));
+
+            Assert.That(merged.Fields.Select(f => f.Selector), Is.EqualTo(new[] { "#first", "#last", "#email", "#phone" }));
+        }
+
+        [Test]
+        public void Merge_RefOnlyFields_TakenFromFinalReadOnly()
+        {
+            FormSnapshot merged = FormSnapshotParser.Merge(
+                new[] { Snapshot("#first", "12"), Snapshot("#email", "40") },
+                Snapshot("#first", "7", "#email"));
+
+            Assert.That(merged.Fields.Select(f => f.Selector), Is.EqualTo(new[] { "#first", "7", "#email" }));
+        }
+
+        [Test]
+        public void Merge_FinalFieldReplacesScannedCopy()
+        {
+            FormSnapshot final = Snapshot("#email");
+            final.Fields[0].Label = "Email address";
+
+            FormSnapshot merged = FormSnapshotParser.Merge(new[] { Snapshot("#email") }, final);
+
+            Assert.That(merged.Fields.Single().Label, Is.EqualTo("Email address"));
+        }
+
+        [TestCase("12", true)]
+        [TestCase("#email", false)]
+        [TestCase("[name=\"q1\"]", false)]
+        [TestCase("", false)]
+        public void IsSnapshotRef_Selectors(string selector, bool expected)
+        {
+            Assert.That(FormSnapshotParser.IsSnapshotRef(selector), Is.EqualTo(expected));
+        }
     }
 }

@@ -19,6 +19,21 @@ namespace JobSearchBuilder.Interfaces
         /// </summary>
         Task<List<BrowserTab>> FindTabsAsync(IList<string> urlPatterns);
 
+        /// <summary>
+        /// Like <see cref="FindTabsAsync(IList{string})"/>; when <paramref name="lastFocusedWindowOnly"/>
+        /// is true, only tabs in the last-focused browser window are listed.
+        /// </summary>
+        Task<List<BrowserTab>> FindTabsAsync(IList<string> urlPatterns, bool lastFocusedWindowOnly);
+
+        /// <summary>
+        /// Makes a tab the active tab of its window. Used only for tabs the user chose, so that
+        /// <see cref="BindActiveTabAsync"/> can attach to them. Refused for a tab already bound to a session.
+        /// </summary>
+        Task ActivateTabAsync(long tabId);
+
+        /// <summary>Focuses a browser window. Refused while the window holds a bound tab.</summary>
+        Task FocusWindowAsync(long windowId);
+
         /// <summary>Attaches the session to the active tab of the last-focused browser window.</summary>
         Task<BrowserTab> BindActiveTabAsync(string session);
 

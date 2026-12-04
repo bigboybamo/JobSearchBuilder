@@ -31,8 +31,23 @@ namespace JobSearchBuilder.Services
         /// <summary>Forms returned by successive ReadFormAsync calls; <see cref="Form"/> once empty.</summary>
         public Queue<FormSnapshot> FormSequence { get; private set; }
 
+        /// <summary>
+        /// Forms keyed by session name. When a session has an entry, ReadFormAsync returns it
+        /// instead of <see cref="Form"/>.
+        /// </summary>
+        public Dictionary<string, FormSnapshot> FormsBySession { get; private set; }
+
+        /// <summary>
+        /// When set, ActivateTabAsync makes the matching tab in <see cref="Tabs"/> the
+        /// <see cref="ActiveTab"/>, so a later bind returns it.
+        /// </summary>
+        public bool ActivateUpdatesActiveTab { get; set; }
+
         /// <summary>Exceptions thrown every time the named operation (e.g. "fill") is called.</summary>
         public Dictionary<string, Exception> FailOn { get; private set; }
+
+        /// <summary>Exceptions thrown by every page operation of the named session.</summary>
+        public Dictionary<string, Exception> FailOnSession { get; private set; }
 
         public List<Call> Calls { get; private set; }
         public IList<string> LastUrlPatterns { get; private set; }
@@ -46,7 +61,10 @@ namespace JobSearchBuilder.Services
             RoleMatches = new List<BrowserElementMatch>();
             FillVerifies = true;
             FormSequence = new Queue<FormSnapshot>();
+            FormsBySession = new Dictionary<string, FormSnapshot>(StringComparer.Ordinal);
+            ActivateUpdatesActiveTab = true;
             FailOn = new Dictionary<string, Exception>(StringComparer.Ordinal);
+            FailOnSession = new Dictionary<string, Exception>(StringComparer.Ordinal);
             Calls = new List<Call>();
         }
 
@@ -61,6 +79,49 @@ namespace JobSearchBuilder.Services
             LastUrlPatterns = urlPatterns;
             Record("findTabs", null, null, null);
             return Task.FromResult(new List<BrowserTab>(Tabs));
+        }
+
+        public Task<List<BrowserTab>> FindTabsAsync(IList<string> urlPatterns, bool lastFocusedWindowOnly)
+        {
+            if (!lastFocusedWindowOnly)
+                return FindTabsAsync(urlPatterns);
+
+            // The window in front is the active tab's window; Active follows ActiveTab.
+            LastUrlPatterns = urlPatterns;
+            Record("findTabsFocusedWindow", null, null, null);
+            List<BrowserTab> inWindow = new List<BrowserTab>();
+            foreach (BrowserTab tab in Tabs)
+            {
+                if (tab.WindowId != ActiveTab.WindowId)
+                    continue;
+                inWindow.Add(new BrowserTab
+                {
+                    TabId = tab.TabId,
+                    WindowId = tab.WindowId,
+                    Active = tab.TabId == ActiveTab.TabId,
+                    Url = tab.Url,
+                    Title = tab.Title
+                });
+            }
+            return Task.FromResult(inWindow);
+        }
+
+        public Task ActivateTabAsync(long tabId)
+        {
+            Record("activateTab", null, null, tabId.ToString());
+            if (ActivateUpdatesActiveTab)
+            {
+                BrowserTab tab = Tabs.Find(t => t.TabId == tabId);
+                if (tab != null)
+                    ActiveTab = tab;
+            }
+            return Task.FromResult(0);
+        }
+
+        public Task FocusWindowAsync(long windowId)
+        {
+            Record("focusWindow", null, null, windowId.ToString());
+            return Task.FromResult(0);
         }
 
         public Task<BrowserTab> BindActiveTabAsync(string session)
@@ -78,6 +139,9 @@ namespace JobSearchBuilder.Services
         public Task<FormSnapshot> ReadFormAsync(string session)
         {
             Record("readForm", session, null, null);
+            FormSnapshot sessionForm;
+            if (session != null && FormsBySession.TryGetValue(session, out sessionForm))
+                return Task.FromResult(sessionForm);
             return Task.FromResult(FormSequence.Count > 0 ? FormSequence.Dequeue() : Form);
         }
 
@@ -125,10 +189,13 @@ namespace JobSearchBuilder.Services
 
         private void Record(string operation, string session, string selector, string value)
         {
-            Calls.Add(new Call { Operation = operation, Session = session, Selector = selector, Value = value });
+            lock (Calls)
+                Calls.Add(new Call { Operation = operation, Session = session, Selector = selector, Value = value });
 
             Exception failure;
             if (FailOn.TryGetValue(operation, out failure))
+                throw failure;
+            if (session != null && operation != "bind" && operation != "unbind" && FailOnSession.TryGetValue(session, out failure))
                 throw failure;
 
             if (NextException != null)

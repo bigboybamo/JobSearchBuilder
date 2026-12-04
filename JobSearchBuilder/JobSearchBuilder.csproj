@@ -194,6 +194,9 @@
     <Compile Include="Models\ApplicantFieldKeys.cs" />
     <Compile Include="Models\ApplicantProfile.cs" />
     <Compile Include="Models\ApplicationAssistResult.cs" />
+    <Compile Include="Models\TabApplyRequest.cs" />
+    <Compile Include="Models\TabApplyProgress.cs" />
+    <Compile Include="Models\TabApplyState.cs" />
     <Compile Include="Models\ApplicationFieldOutcome.cs" />
     <Compile Include="Models\FieldMapping.cs" />
     <Compile Include="Models\FieldOutcomeStatus.cs" />
@@ -230,6 +233,8 @@
     <Compile Include="Services\FileAppLogger.cs" />
     <Compile Include="Services\FormSnapshotParser.cs" />
     <Compile Include="Services\InMemoryBrowserAutomation.cs" />
+    <Compile Include="Services\GatedBrowserAutomation.cs" />
+    <Compile Include="Services\MultiTabApplyService.cs" />
     <Compile Include="Services\OpenCliBrowserAutomation.cs" />
     <Compile Include="Services\OpenCliException.cs" />
     <Compile Include="Services\OpenCliLocator.cs" />
