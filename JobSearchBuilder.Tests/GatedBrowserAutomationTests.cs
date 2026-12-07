@@ -50,6 +50,7 @@ namespace JobSearchBuilder.Tests
             public Task TypeAsync(string session, string selector, string text) { return Task.FromResult(0); }
             public Task SelectAsync(string session, string selector, string option) { return Task.FromResult(0); }
             public Task<List<BrowserElementMatch>> FindByRoleAsync(string session, string role) { return Task.FromResult(new List<BrowserElementMatch>()); }
+            public Task<ComboboxOptions> ReadComboboxOptionsAsync(string session, string selector) { return Task.FromResult(new ComboboxOptions()); }
             public Task ClickAsync(string session, string selector) { return Task.FromResult(0); }
             public Task CheckAsync(string session, string selector) { return Task.FromResult(0); }
             public Task UploadFileAsync(string session, string selector, string filePath) { return Task.FromResult(0); }

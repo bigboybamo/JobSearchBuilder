@@ -25,6 +25,17 @@ namespace JobSearchBuilder.Services
         public BrowserTab ActiveTab { get; set; }
         public FormSnapshot Form { get; set; }
         public List<BrowserElementMatch> RoleMatches { get; set; }
+
+        /// <summary>
+        /// Results of successive ReadComboboxOptionsAsync calls; once empty, <see cref="ComboboxOptions"/>.
+        /// </summary>
+        public Queue<ComboboxOptions> ComboboxReads { get; private set; }
+
+        /// <summary>
+        /// Returned by ReadComboboxOptionsAsync when <see cref="ComboboxReads"/> is empty. Defaults
+        /// to "not found", so callers fall back to <see cref="RoleMatches"/>.
+        /// </summary>
+        public ComboboxOptions ComboboxOptions { get; set; }
         public bool FillVerifies { get; set; }
         public Exception NextException { get; set; }
 
@@ -59,6 +70,8 @@ namespace JobSearchBuilder.Services
             ActiveTab = new BrowserTab();
             Form = new FormSnapshot();
             RoleMatches = new List<BrowserElementMatch>();
+            ComboboxReads = new Queue<ComboboxOptions>();
+            ComboboxOptions = new ComboboxOptions();
             FillVerifies = true;
             FormSequence = new Queue<FormSnapshot>();
             FormsBySession = new Dictionary<string, FormSnapshot>(StringComparer.Ordinal);
@@ -167,6 +180,12 @@ namespace JobSearchBuilder.Services
         {
             Record("findByRole", session, null, role);
             return Task.FromResult(new List<BrowserElementMatch>(RoleMatches));
+        }
+
+        public Task<ComboboxOptions> ReadComboboxOptionsAsync(string session, string selector)
+        {
+            Record("comboboxOptions", session, selector, null);
+            return Task.FromResult(ComboboxReads.Count > 0 ? ComboboxReads.Dequeue() : ComboboxOptions);
         }
 
         public Task ClickAsync(string session, string selector)

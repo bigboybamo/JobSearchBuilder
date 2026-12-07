@@ -308,6 +308,86 @@ namespace JobSearchBuilder.Services
             return matches;
         }
 
+        public async Task<ComboboxOptions> ReadComboboxOptionsAsync(string session, string selector)
+        {
+            RequireSelector(selector);
+            if (!CanDispatchTo(selector))
+                return new ComboboxOptions();
+
+            JToken data = await RunPageCommandAsync("browser eval (combobox options)", "eval", session, null,
+                new List<string> { BuildComboboxOptionsScript(selector) }).ConfigureAwait(false);
+
+            JObject root = data as JObject ?? new JObject();
+            ComboboxOptions result = new ComboboxOptions
+            {
+                Found = ReadBool(root, "found"),
+                MenuOpen = ReadBool(root, "open"),
+                Loading = ReadBool(root, "loading")
+            };
+
+            JArray options = root["options"] as JArray;
+            if (options != null)
+            {
+                foreach (JObject option in options.Children<JObject>())
+                {
+                    result.Options.Add(new BrowserElementMatch
+                    {
+                        Id = (string)option["id"] ?? string.Empty,
+                        Role = "option",
+                        Text = (string)option["text"] ?? string.Empty,
+                        Visible = true
+                    });
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Builds the fixed script that opens one searchable dropdown (if closed) and reads the
+        /// options of its own list. Only the selector varies, embedded as a JSON string literal.
+        /// </summary>
+        /// <remarks>
+        /// Native clicks are refused while Edge is covered, and a page-script click may not open
+        /// the list because the page cannot take focus. A dispatched ArrowDown opens react-select
+        /// lists without focus; a mousedown on the control is the second try. The list is found
+        /// through the input's aria-controls, else near the field (never anywhere on the page),
+        /// so its options need no visibility filter. The awaits let React render the open list.
+        /// </remarks>
+        public static string BuildComboboxOptionsScript(string selector)
+        {
+            return "(async () => {"
+                + " const el = document.querySelector(" + JsonConvert.SerializeObject(selector) + ");"
+                + " if (!el) return { found: false };"
+                + " const usable = lb => lb && !(lb.id || '').startsWith('iti-');"
+                + " const findListbox = () => {"
+                + " const ids = ((el.getAttribute('aria-controls') || '') + ' ' + (el.getAttribute('aria-owns') || '')).split(/\\s+/).filter(Boolean);"
+                + " for (const id of ids) { const lb = document.getElementById(id); if (usable(lb)) return lb; }"
+                + " let node = el.parentElement;"
+                + " for (let i = 0; node && i < 5; i++, node = node.parentElement) {"
+                + " const lb = Array.from(node.querySelectorAll('[role=\"listbox\"]')).find(usable);"
+                + " if (lb) return lb; }"
+                + " return null; };"
+                + " const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };"
+                + " let listbox = findListbox();"
+                + " if (!listbox && el.getAttribute('aria-expanded') !== 'true') {"
+                + " if (typeof el.focus === 'function') el.focus({ preventScroll: true });"
+                + " el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40,"
+                + " bubbles: true, cancelable: true, composed: true }));"
+                + " await settle();"
+                + " listbox = findListbox();"
+                + " if (!listbox) {"
+                + " const control = el.closest('[class*=\"control\"]') || el;"
+                + " control.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1 }));"
+                + " await settle();"
+                + " listbox = findListbox(); } }"
+                + " const menu = listbox ? (listbox.parentElement || listbox) : null;"
+                + " const options = listbox ? Array.from(listbox.querySelectorAll('[role=\"option\"]')).slice(0, 200)"
+                + ".map(o => ({ id: o.id || '', text: (o.textContent || '').trim() })) : [];"
+                + " const loading = !!menu && options.length === 0 && /loading/i.test(menu.textContent || '');"
+                + " return { found: true, open: !!listbox || el.getAttribute('aria-expanded') === 'true', loading: loading, options: options };"
+                + " })()";
+        }
+
         public async Task ClickAsync(string session, string selector)
         {
             RequireSelector(selector);
