@@ -365,6 +365,67 @@ namespace JobSearchBuilder.Tests
             Assert.That(matches.Single().Visible, Is.True);
         }
 
+        [TestCase("#question_123")]
+        [TestCase("[id=\"a\\\"b\"]")]
+        [TestCase("'); alert(1); ('")]
+        public void BuildComboboxOptionsScript_Selector_IsEmbeddedAsStringLiteral(string selector)
+        {
+            string script = OpenCliBrowserAutomation.BuildComboboxOptionsScript(selector);
+
+            Assert.That(script, Does.Contain("document.querySelector(" + JsonConvert.SerializeObject(selector) + ")"));
+            Assert.That(script, Does.StartWith("(async () => {"));
+        }
+
+        [Test]
+        public void BuildComboboxOptionsScript_NeverClicksAnOption()
+        {
+            string script = OpenCliBrowserAutomation.BuildComboboxOptionsScript("#veteran_status");
+
+            Assert.That(script, Does.Not.Contain(".click("));
+            Assert.That(script, Does.Contain("'ArrowDown'"));
+        }
+
+        [Test]
+        public async Task ReadComboboxOptionsAsync_EvalOutput_MapsOptionsAndMenuState()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"found\":true,\"open\":true,\"loading\":false,\"options\":["
+                + "{\"id\":\"react-select-3-option-0\",\"text\":\"I am not a protected veteran\"},"
+                + "{\"id\":\"react-select-3-option-1\",\"text\":\"I don't wish to answer\"}]}}");
+
+            ComboboxOptions read = await _automation.ReadComboboxOptionsAsync(Session, "#veteran_status");
+
+            List<string> args = _runner.LastArguments;
+            Assert.That(args.Take(5), Is.EqualTo(new[] { "browser", "eval", "--session", Session, "--" }));
+            Assert.That(args.Last(), Is.EqualTo(OpenCliBrowserAutomation.BuildComboboxOptionsScript("#veteran_status")));
+            Assert.That(read.Found, Is.True);
+            Assert.That(read.MenuOpen, Is.True);
+            Assert.That(read.Loading, Is.False);
+            Assert.That(read.Options.Select(o => o.Id), Is.EqualTo(new[] { "react-select-3-option-0", "react-select-3-option-1" }));
+            Assert.That(read.Options.All(o => o.Visible), Is.True);
+            Assert.That(_logger.Entries.Any(e => (e.Message ?? string.Empty).Contains("protected veteran")), Is.False,
+                "Option text is form content and is never logged.");
+        }
+
+        [Test]
+        public async Task ReadComboboxOptionsAsync_FieldNotFound_ReturnsNotFound()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"found\":false}}");
+
+            ComboboxOptions read = await _automation.ReadComboboxOptionsAsync(Session, "#gone");
+
+            Assert.That(read.Found, Is.False);
+            Assert.That(read.Options, Is.Empty);
+        }
+
+        [Test]
+        public async Task ReadComboboxOptionsAsync_NumericRef_ReturnsNotFoundWithoutRunning()
+        {
+            ComboboxOptions read = await _automation.ReadComboboxOptionsAsync(Session, "1055");
+
+            Assert.That(read.Found, Is.False);
+            Assert.That(_runner.Invocations, Is.Empty);
+        }
+
         [Test]
         public async Task UploadFileAsync_ExistingFile_SendsPath()
         {

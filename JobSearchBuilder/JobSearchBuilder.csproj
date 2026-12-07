@@ -198,6 +198,7 @@
     <Compile Include="Models\TabApplyProgress.cs" />
     <Compile Include="Models\TabApplyState.cs" />
     <Compile Include="Models\ApplicationFieldOutcome.cs" />
+    <Compile Include="Models\ComboboxOptions.cs" />
     <Compile Include="Models\FieldMapping.cs" />
     <Compile Include="Models\FieldOutcomeStatus.cs" />
     <Compile Include="Models\AtsSourceGroup.cs" />

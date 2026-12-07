@@ -87,6 +87,11 @@ namespace JobSearchBuilder.Services
             return RunAsync(() => _inner.FindByRoleAsync(session, role));
         }
 
+        public Task<ComboboxOptions> ReadComboboxOptionsAsync(string session, string selector)
+        {
+            return RunAsync(() => _inner.ReadComboboxOptionsAsync(session, selector));
+        }
+
         public Task ClickAsync(string session, string selector)
         {
             return RunAsync(() => _inner.ClickAsync(session, selector));

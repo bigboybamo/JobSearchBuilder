@@ -32,7 +32,10 @@ namespace JobSearchBuilder.Services
         private const int FormReadRetries = 3;
         private const int FormReadRetryDelayMs = 1500;
         private const int OptionReadRetries = 3;
+        private const int LoadingOptionReadRetries = 7;
         private const int OptionReadRetryDelayMs = 700;
+        private const int NoteOptionLimit = 6;
+        private const int NoteOptionLength = 60;
 
         private static readonly Regex CssIdentifier = new Regex(@"^[A-Za-z_][-A-Za-z0-9_]*$");
 
@@ -363,11 +366,8 @@ namespace JobSearchBuilder.Services
             catch (OpenCliException ex)
             {
                 // The browser is gone or unresponsive: stop rather than fail every field slowly.
-                if (ex.ExitCode == OpenCliResultParser.ExitBridgeDown || ex.ExitCode == OpenCliResultParser.ExitTimeout
-                    || ex.Code == OpenCliException.CodeTimeout)
-                {
+                if (IsFatal(ex))
                     throw;
-                }
 
                 SetOutcome(outcome, FieldOutcomeStatus.Failed, ex.Message);
             }
@@ -407,32 +407,26 @@ namespace JobSearchBuilder.Services
 
         private async Task ApplyComboboxAsync(string session, FormField field, string value, FieldOutcomeStatus success, ApplicationFieldOutcome outcome)
         {
+            FieldOptions read = null;
             BrowserElementMatch best = null;
 
             if (ClassifyValue(value) != ChoiceKind.None)
             {
                 // Yes/No/Decline answers are worded differently on every form ("I am not a
                 // protected veteran"), so open the whole list rather than typing a filter that
-                // would hide the right option.
+                // would hide the right option. The click opens it when Edge is visible; the
+                // read opens it from page script when Edge is covered and the click did not.
                 await _browser.ClickAsync(session, field.Selector).ConfigureAwait(false);
-                List<BrowserElementMatch> options = await ReadVisibleOptionsAsync(session).ConfigureAwait(false);
-
-                if (options.Count == 0)
-                {
-                    // A click sent while Edge is covered may not open the list. A blank search
-                    // (one space, which searchable dropdowns trim away) opens it with every option.
-                    await _browser.TypeAsync(session, field.Selector, " ").ConfigureAwait(false);
-                    options = await ReadVisibleOptionsAsync(session).ConfigureAwait(false);
-                }
-
-                best = PickOption(options, value);
+                read = await ReadFieldOptionsAsync(session, field.Selector).ConfigureAwait(false);
+                best = PickOption(read.Options, value);
             }
 
             if (best == null)
             {
-                // Searchable dropdowns: type to filter, then click the best visible suggestion.
+                // Searchable dropdowns: type to filter, then click the best suggestion.
                 await _browser.TypeAsync(session, field.Selector, value).ConfigureAwait(false);
-                best = PickOption(await ReadVisibleOptionsAsync(session).ConfigureAwait(false), value);
+                read = await ReadFieldOptionsAsync(session, field.Selector).ConfigureAwait(false);
+                best = PickOption(read.Options, value);
             }
 
             int comma = value.IndexOf(',');
@@ -443,12 +437,20 @@ namespace JobSearchBuilder.Services
                 // word of the full value so "Lagos, Portugal" is never picked.
                 await _browser.FillAsync(session, field.Selector, string.Empty).ConfigureAwait(false);
                 await _browser.TypeAsync(session, field.Selector, value.Substring(0, comma).Trim()).ConfigureAwait(false);
-                best = PickOption(await ReadVisibleOptionsAsync(session).ConfigureAwait(false), value);
+                read = await ReadFieldOptionsAsync(session, field.Selector).ConfigureAwait(false);
+                best = PickOption(read.Options, value);
             }
 
             if (best == null)
             {
-                SetOutcome(outcome, FieldOutcomeStatus.Skipped, "No option matched. Choose one yourself.");
+                SetOutcome(outcome, FieldOutcomeStatus.Skipped, DescribeNoMatch(read));
+                return;
+            }
+
+            if (best.Ref == 0 && string.IsNullOrEmpty(best.Id))
+            {
+                // The option has no id or ref to click it by.
+                SetOutcome(outcome, FieldOutcomeStatus.Skipped, "Pick \"" + Shorten(best.Text.Trim(), NoteOptionLength) + "\" yourself.");
                 return;
             }
 
@@ -456,7 +458,54 @@ namespace JobSearchBuilder.Services
             SetOutcome(outcome, success, string.Empty);
         }
 
-        /// <summary>Visible dropdown options, waiting briefly for options that load as you type.</summary>
+        /// <summary>What one read of a dropdown's options found.</summary>
+        private class FieldOptions
+        {
+            public List<BrowserElementMatch> Options = new List<BrowserElementMatch>();
+
+            /// <summary>Null when unknown: the options came from a page-wide search.</summary>
+            public bool? MenuOpen;
+        }
+
+        /// <summary>
+        /// The options of one dropdown's own list, opening it from page script if needed.
+        /// Waits briefly for options, and longer while a search shows "Loading". Falls back to a
+        /// page-wide search for visible options when the field cannot be read that way.
+        /// </summary>
+        private async Task<FieldOptions> ReadFieldOptionsAsync(string session, string selector)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                ComboboxOptions read;
+                try
+                {
+                    read = await _browser.ReadComboboxOptionsAsync(session, selector).ConfigureAwait(false);
+                }
+                catch (OpenCliException ex)
+                {
+                    if (IsFatal(ex))
+                        throw;
+                    read = new ComboboxOptions();
+                }
+
+                if (!read.Found)
+                    return new FieldOptions { Options = await ReadVisibleOptionsAsync(session).ConfigureAwait(false) };
+
+                FieldOptions result = new FieldOptions
+                {
+                    Options = read.Options.Where(o => !string.IsNullOrWhiteSpace(o.Text)).ToList(),
+                    MenuOpen = read.MenuOpen
+                };
+
+                bool waitLonger = read.Loading && attempt < LoadingOptionReadRetries;
+                if ((result.Options.Count > 0 && !read.Loading) || (attempt >= OptionReadRetries && !waitLonger))
+                    return result;
+
+                await _delay(OptionReadRetryDelayMs).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>Visible dropdown options anywhere on the page, waiting briefly for options that load as you type.</summary>
         private async Task<List<BrowserElementMatch>> ReadVisibleOptionsAsync(string session)
         {
             for (int attempt = 0; ; attempt++)
@@ -469,6 +518,38 @@ namespace JobSearchBuilder.Services
 
                 await _delay(OptionReadRetryDelayMs).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// The note for a dropdown left unanswered. It is shown to the user only and never
+        /// logged, because option text is form content.
+        /// </summary>
+        private static string DescribeNoMatch(FieldOptions read)
+        {
+            if (read == null || (read.Options.Count == 0 && read.MenuOpen == false))
+                return "The list didn't open. Choose one yourself.";
+            if (read.Options.Count == 0 && read.MenuOpen == true)
+                return "The list showed no options. Choose one yourself.";
+            if (read.Options.Count == 0)
+                return "No options were found. Choose one yourself.";
+
+            List<string> shown = read.Options
+                .Select(o => Shorten(o.Text.Trim(), NoteOptionLength))
+                .Take(NoteOptionLimit)
+                .ToList();
+            string more = read.Options.Count > NoteOptionLimit ? " | ..." : string.Empty;
+            return "None of these options matched your answer: " + string.Join(" | ", shown) + more + ". Choose one yourself.";
+        }
+
+        private static string Shorten(string text, int maxLength)
+        {
+            return text.Length <= maxLength ? text : text.Substring(0, maxLength - 3).TrimEnd() + "...";
+        }
+
+        private static bool IsFatal(OpenCliException ex)
+        {
+            return ex.ExitCode == OpenCliResultParser.ExitBridgeDown || ex.ExitCode == OpenCliResultParser.ExitTimeout
+                || ex.Code == OpenCliException.CodeTimeout;
         }
 
         private static BrowserElementMatch PickOption(List<BrowserElementMatch> options, string value)

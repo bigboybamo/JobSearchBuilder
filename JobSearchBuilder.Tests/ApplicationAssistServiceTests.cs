@@ -395,7 +395,7 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
-        public async Task Prefill_YesNoComboboxClickOpensNothing_TriesBlankSearchThenTypedValue()
+        public async Task Prefill_YesNoComboboxNoOptions_TypesValueThenSkips()
         {
             _applicant.VeteranStatus = "No";
             AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
@@ -403,8 +403,9 @@ namespace JobSearchBuilder.Tests
 
             ApplicationAssistResult result = await Prefill();
 
-            Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { " ", "No" }));
+            Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { "No" }));
             Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+            Assert.That(Outcome(result, "#veteran_status").Note, Is.EqualTo("No options were found. Choose one yourself."));
         }
 
         [Test]
@@ -417,6 +418,169 @@ namespace JobSearchBuilder.Tests
 
             Assert.That(_delays, Has.Count.EqualTo(3));
             Assert.That(Outcome(result, "#country").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+        }
+
+        // ---- Dropdown options read from the field's own list (Edge covered) ----
+
+        private static ComboboxOptions Menu(bool open, bool loading, params string[] idTextPairs)
+        {
+            ComboboxOptions menu = new ComboboxOptions { Found = true, MenuOpen = open, Loading = loading };
+            for (int i = 0; i < idTextPairs.Length; i += 2)
+                menu.Options.Add(new BrowserElementMatch { Id = idTextPairs[i], Text = idTextPairs[i + 1], Visible = true });
+            return menu;
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxNoAnswer_OptionsInFieldMenu_ClicksNotProtectedVeteran()
+        {
+            _applicant.VeteranStatus = "No";
+            AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
+            RespondWith("#veteran_status", ApplicantFieldKeys.VeteranStatus, "");
+            // A page-wide search reports nothing usable; the field's own list has the options.
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "other-1", Text = "No", Visible = false });
+            _browser.ComboboxOptions = Menu(true, false,
+                "react-select-veteran_status-option-0", "I identify as one or more of the classifications of protected veteran",
+                "react-select-veteran_status-option-1", "I am not a protected veteran",
+                "react-select-veteran_status-option-2", "I don't wish to answer");
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(CallsOf("comboboxOptions").First().Selector, Is.EqualTo("#veteran_status"));
+            Assert.That(CallsOf("findByRole"), Is.Empty);
+            Assert.That(CallsOf("type"), Is.Empty);
+            Assert.That(CallsOf("click").Select(c => c.Selector),
+                Is.EqualTo(new[] { "#veteran_status", "#react-select-veteran_status-option-1" }));
+            Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
+            Assert.That(_delays, Is.Empty);
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxMenuNeverOpens_NoteSaysListDidNotOpen()
+        {
+            _applicant.VeteranStatus = "No";
+            AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
+            RespondWith("#veteran_status", ApplicantFieldKeys.VeteranStatus, "");
+            _browser.ComboboxOptions = Menu(false, false);
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(Outcome(result, "#veteran_status").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+            Assert.That(Outcome(result, "#veteran_status").Note, Is.EqualTo("The list didn't open. Choose one yourself."));
+            Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#veteran_status" }));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxNoMatch_NoteListsOptions()
+        {
+            _applicant.Gender = "Non-binary";
+            AddField("#gender", "Gender", FormFieldType.Combobox);
+            RespondWith("#gender", ApplicantFieldKeys.Gender, "");
+            _browser.ComboboxOptions = Menu(true, false,
+                "g-0", "Male", "g-1", "Female", "g-2", "Decline To Self Identify");
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(Outcome(result, "#gender").Status, Is.EqualTo(FieldOutcomeStatus.Skipped));
+            Assert.That(Outcome(result, "#gender").Note, Is.EqualTo(
+                "None of these options matched your answer: Male | Female | Decline To Self Identify. Choose one yourself."));
+            Assert.That(CallsOf("click"), Is.Empty);
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxManyLongOptions_NoteIsShortened()
+        {
+            _applicant.Gender = "Non-binary";
+            AddField("#gender", "Gender", FormFieldType.Combobox);
+            RespondWith("#gender", ApplicantFieldKeys.Gender, "");
+            List<string> pairs = new List<string>();
+            for (int i = 0; i < 8; i++)
+            {
+                pairs.Add("g-" + i);
+                pairs.Add("Option " + i + " " + new string('x', 80));
+            }
+            _browser.ComboboxOptions = Menu(true, false, pairs.ToArray());
+
+            ApplicationAssistResult result = await Prefill();
+
+            string note = Outcome(result, "#gender").Note;
+            Assert.That(note, Does.Contain("Option 5"));
+            Assert.That(note, Does.Not.Contain("Option 6"));
+            Assert.That(note, Does.Contain(" | ..."));
+            Assert.That(note.Length, Is.LessThan(500));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxLocationLoading_WaitsThenPicksCity()
+        {
+            _applicant.Location = "Lagos, Nigeria";
+            AddField("#candidate-location", "Location (City)", FormFieldType.Combobox, true);
+            RespondWith("#candidate-location", ApplicantFieldKeys.Location, "");
+            for (int i = 0; i < 5; i++)
+                _browser.ComboboxReads.Enqueue(Menu(true, true));
+            _browser.ComboboxReads.Enqueue(Menu(true, false,
+                "loc-1", "Lagos, Portugal", "loc-2", "Lagos, Lagos State, Nigeria"));
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(_delays, Has.Count.EqualTo(5), "Keeps waiting past the usual three tries while results load.");
+            Assert.That(CallsOf("type").Select(c => c.Value), Is.EqualTo(new[] { "Lagos, Nigeria" }));
+            Assert.That(CallsOf("click").Single().Selector, Is.EqualTo("#loc-2"));
+            Assert.That(Outcome(result, "#candidate-location").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxStillLoading_StopsWaitingEventually()
+        {
+            AddField("#country", "Country", FormFieldType.Combobox);
+            RespondWith("#country", ApplicantFieldKeys.Country, "");
+            _browser.ComboboxOptions = Menu(true, true);
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(_delays, Has.Count.EqualTo(7));
+            Assert.That(Outcome(result, "#country").Note, Is.EqualTo("The list showed no options. Choose one yourself."));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxNotFoundByScript_FallsBackToFindByRole()
+        {
+            AddField("#country", "Country", FormFieldType.Combobox, true);
+            RespondWith("#country", ApplicantFieldKeys.Country, "");
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "react-select-country-option-3", Text = "United Kingdom", Visible = true });
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(CallsOf("comboboxOptions"), Has.Count.EqualTo(1));
+            Assert.That(CallsOf("findByRole"), Has.Count.EqualTo(1));
+            Assert.That(CallsOf("click").Single().Selector, Is.EqualTo("#react-select-country-option-3"));
+            Assert.That(Outcome(result, "#country").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxReadScriptFails_FallsBackToFindByRole()
+        {
+            AddField("#country", "Country", FormFieldType.Combobox, true);
+            RespondWith("#country", ApplicantFieldKeys.Country, "");
+            _browser.FailOn["comboboxOptions"] = new OpenCliException("COMMAND_EXEC", 1, "eval failed");
+            _browser.RoleMatches.Add(new BrowserElementMatch { Id = "react-select-country-option-3", Text = "United Kingdom", Visible = true });
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(Outcome(result, "#country").Status, Is.EqualTo(FieldOutcomeStatus.Filled));
+        }
+
+        [Test]
+        public async Task Prefill_ComboboxOptionWithoutId_SkipsNamingTheOption()
+        {
+            _applicant.VeteranStatus = "No";
+            AddField("#veteran_status", "Veteran Status", FormFieldType.Combobox);
+            RespondWith("#veteran_status", ApplicantFieldKeys.VeteranStatus, "");
+            _browser.ComboboxOptions = Menu(true, false, "", "I am not a protected veteran");
+
+            ApplicationAssistResult result = await Prefill();
+
+            Assert.That(CallsOf("click").Select(c => c.Selector), Is.EqualTo(new[] { "#veteran_status" }));
+            Assert.That(Outcome(result, "#veteran_status").Note, Is.EqualTo("Pick \"I am not a protected veteran\" yourself."));
         }
 
         [Test]

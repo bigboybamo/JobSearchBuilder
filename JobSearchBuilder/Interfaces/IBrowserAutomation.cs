@@ -52,6 +52,13 @@ namespace JobSearchBuilder.Interfaces
 
         Task<List<BrowserElementMatch>> FindByRoleAsync(string session, string role);
 
+        /// <summary>
+        /// Opens a searchable dropdown's list if it is closed, then reads the options of the
+        /// list that belongs to that field. Works while the browser window is covered, when
+        /// native mouse and keyboard input is refused. Never chooses an option.
+        /// </summary>
+        Task<ComboboxOptions> ReadComboboxOptionsAsync(string session, string selector);
+
         Task ClickAsync(string session, string selector);
 
         Task CheckAsync(string session, string selector);
