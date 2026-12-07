@@ -715,6 +715,7 @@ namespace JobSearchBuilder.Tests
         [TestCase(" apply now ", true)]
         [TestCase("Apply for this job", true)]
         [TestCase("Application", true)]
+        [TestCase("I'm interested", true)]
         [TestCase("Submit application", false)]
         [TestCase("Apply & submit", false)]
         [TestCase("Share", false)]
