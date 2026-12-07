@@ -35,7 +35,16 @@ Clicking **Open in Google** fires this query with `&tbs=li:1` (past 24 hours) so
 - **One-click Google search** — opens the assembled query directly in your browser
 - **Copy to clipboard** — paste the raw query into any search engine
 - **Persistent storage** — profiles are saved to a local SQL Server database and survive restarts
-- **Describe Role (AI)** — type a plain English description of the role you want (e.g. "Senior .NET developer, fully remote, UTC+1, no clearance") and the app uses an LLM to fill in all the chip categories for you; supports Anthropic, OpenAI, and Gemini
+
+### AI features
+
+These need an AI provider (Anthropic, OpenAI, or Gemini). See [AI provider](#3-ai-provider).
+
+- **Describe Role**: type a plain English description of the role you want (e.g. "Senior .NET developer, fully remote, UTC+1, no clearance"). The app fills in every chip category for you.
+- **Bulk Describe**: paste several role descriptions, one per line, and get a profile for each. Apply a result to the current profile or save it as a new one.
+- **Review Query**: checks the assembled query for problems and suggests improvements.
+- **Chip suggestions**: suggests terms as you type into a keyword box.
+- **Application pre-fill (Choose Tabs)**: fills in job application forms open in Microsoft Edge from your saved **My Details**. It never submits; you review each form and submit it yourself. Also needs OpenCLI. See [Application pre-fill](#4-application-pre-fill-optional).
 
 ---
 
@@ -46,6 +55,8 @@ Clicking **Open in Google** fires this query with `&tbs=li:1` (past 24 hours) so
 | Windows | 10 or 11 |
 | .NET Framework | 4.8 |
 | SQL Server | Any edition (Express, Developer, LocalDB) |
+| AI provider API key | Optional. Needed for the [AI features](#ai-features) |
+| Node.js, OpenCLI and Microsoft Edge | Optional. Needed for [application pre-fill](#4-application-pre-fill-optional) |
 
 ---
 
@@ -69,9 +80,11 @@ Edit `appsettings.json` and set `ConnectionString` to match your instance:
 }
 ```
 
-### 3. AI provider (optional)
+### 3. AI provider
 
-To use the **Describe Role** feature, add your API key to the `.env` file at the repo root (created automatically if you clone fresh — it is gitignored):
+Search building, profiles, and Open in Google / Copy work without an AI provider. Every [AI feature](#ai-features) needs one: Describe Role, Bulk Describe, Review Query, chip suggestions, and application pre-fill.
+
+Set the API key for the active provider as an environment variable. For local development you can put it in a `.env` file at the repo root instead (it is gitignored); an environment variable takes precedence over `.env`.
 
 ```
 ANTHROPIC_API_KEY=sk-ant-...
@@ -79,9 +92,57 @@ OPENAI_API_KEY=sk-...        # only needed if switching to OpenAI
 GEMINI_API_KEY=...           # only needed if switching to Gemini
 ```
 
-Only the key for the active provider (set in `appsettings.json` under `Ai.Provider`) needs to be populated. The Describe Role button is silently disabled if no key is found.
+Only the key for the active provider (set in `appsettings.json` under `Ai.Provider`) needs to be populated. The model for each provider is set under `Ai.Models`.
 
-### 4. Build & run
+Without a key, the app still starts. Describe Role, Bulk Describe, Review Query, and Choose Tabs show an *"AI provider is unavailable"* message when used, and chip suggestions simply don't appear.
+
+### 4. Application pre-fill (optional)
+
+**Choose Tabs** fills in the job applications you have open in Microsoft Edge. It needs:
+
+1. **An AI provider** (step 3).
+2. **OpenCLI** and its browser extension:
+   ```powershell
+   npm install -g @jackwener/opencli
+   ```
+   Then install the **OpenCLI** Browser Bridge extension in Edge from the [Chrome Web Store](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk) (Edge can install Chrome Web Store extensions). Run `opencli doctor` to check that the extension is connected.
+3. **My Details**: open **My Details** in the app and save at least your first name, last name, and email. Add a resume to have it attached.
+
+Then open the job postings in Edge, click **Choose Tabs**, tick the tabs to fill, and click **Apply**. Each form is filled but **never submitted**. Review every field, especially answers marked as drafted by AI, and submit it yourself in Edge.
+
+Supported platforms (single-page application forms):
+
+| Platform | Pages matched |
+|---|---|
+| Greenhouse | `job-boards.greenhouse.io`, `job-boards.eu.greenhouse.io`, `boards.greenhouse.io` |
+| Lever | `jobs.lever.co`, `jobs.eu.lever.co` |
+| Ashby | `jobs.ashbyhq.com` |
+| Workable | `apply.workable.com` |
+| BambooHR | `*.bamboohr.com` |
+| SmartRecruiters | `jobs.smartrecruiters.com` |
+| Recruitee | `*.recruitee.com` |
+| Teamtailor | `*.teamtailor.com` |
+| Personio | `*.jobs.personio.com`, `*.jobs.personio.de` |
+| Breezy | `*.breezy.hr` |
+| Pinpoint | `*.pinpointhq.com` |
+| JazzHR | `*.applytojob.com` |
+
+Portals that need a sign-in or several steps (Workday, SuccessFactors, Oracle Cloud, and similar) are not supported. You can still search them.
+
+**What the AI sees:** the form's field labels and the *names* of your saved details (for example "email" or "phone"). It never sees the values. Values are filled in locally by the app. The AI also drafts answers to free-text questions such as "Why do you want to work here?"; the app marks these for you to review.
+
+Pre-fill settings live in `appsettings.json` under `OpenCli`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `NodePath` | `node` | Path to `node.exe` |
+| `ScriptPath` | empty | OpenCLI entry script; empty finds the global npm install |
+| `Profile` | empty | OpenCLI profile alias, if you use more than one browser profile |
+| `EdgeProfileDirectory` | empty | Edge profile that **Open in Google** opens, e.g. `Profile 1` |
+| `TimeoutSeconds` | `60` | Time limit for each browser command |
+| `MaxParallelFills` | `1` | How many browser operations run at once when filling several tabs |
+
+### 5. Build & run
 
 Open `JobSearchBuilder.sln` in Visual Studio 2022 and press **F5**, or build from the command line:
 
@@ -160,7 +221,7 @@ The app writes structured logs (one JSON object per entry, each followed by a li
 %LOCALAPPDATA%\JobSearchBuilder\logs\applog_dd_MM_yy.log
 ```
 
-Paste that path into File Explorer to open it. Logs record startup and shutdown, AI provider selection, Describe Role, Bulk Describe, Review Query, profile database operations, country loading, and unhandled exceptions.
+Paste that path into File Explorer to open it. Logs record startup and shutdown, AI provider selection, Describe Role, Bulk Describe, Review Query, application pre-fill (timings and field counts only), profile database operations, country loading, and unhandled exceptions.
 
 Configure logging in `appsettings.json` under `Logging`:
 
@@ -171,7 +232,7 @@ Configure logging in `appsettings.json` under `Logging`:
 | `MaxFileSizeKb` | `1024` | A day's file rolls to `applog_dd_MM_yy.1.log` at this size, replacing any earlier overflow file for that day |
 | `RetainedFileCount` | `5` | Previous days' logs to keep, not counting today; older days are deleted |
 
-Logs never include role descriptions, prompts, or provider response bodies. API keys, authorization headers, and connection string values are redacted.
+Logs never include role descriptions, prompts, provider response bodies, your saved details, or form content such as dropdown options. API keys, authorization headers, and connection string values are redacted.
 
 ---
 
