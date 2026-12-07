@@ -38,7 +38,8 @@ namespace JobSearchBuilder.Services
 
         private static readonly HashSet<string> ApplyTexts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "apply", "apply now", "apply for this job", "apply for this position", "apply for this role", "application"
+            "apply", "apply now", "apply for this job", "apply for this position", "apply for this role", "application",
+            "i'm interested", "i am interested"
         };
 
         private static readonly HashSet<string> AffirmativeValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -157,7 +158,8 @@ namespace JobSearchBuilder.Services
             if (form.Fields.Count > 0)
                 return form;
 
-            // Description-only page: Lever links to /apply, Ashby has an "Application" tab.
+            // Description-only page: Lever links to /apply, Ashby has an "Application" tab,
+            // SmartRecruiters shows "I'm interested".
             if (!await ClickApplyAsync(session).ConfigureAwait(false))
                 return form;
 
