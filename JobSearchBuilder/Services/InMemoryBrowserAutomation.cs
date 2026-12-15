@@ -54,6 +54,18 @@ namespace JobSearchBuilder.Services
         /// </summary>
         public bool ActivateUpdatesActiveTab { get; set; }
 
+        /// <summary>
+        /// Tabs returned by successive BindActiveTabAsync calls; <see cref="ActiveTab"/> once empty.
+        /// Simulates the user switching tabs between activate and bind.
+        /// </summary>
+        public Queue<BrowserTab> BindResults { get; private set; }
+
+        /// <summary>
+        /// Called with the session name after each bind, e.g. to change <see cref="ActiveTab"/>
+        /// as if the user switched tabs right after the bind.
+        /// </summary>
+        public Action<string> AfterBind { get; set; }
+
         /// <summary>Exceptions thrown every time the named operation (e.g. "fill") is called.</summary>
         public Dictionary<string, Exception> FailOn { get; private set; }
 
@@ -76,6 +88,7 @@ namespace JobSearchBuilder.Services
             FormSequence = new Queue<FormSnapshot>();
             FormsBySession = new Dictionary<string, FormSnapshot>(StringComparer.Ordinal);
             ActivateUpdatesActiveTab = true;
+            BindResults = new Queue<BrowserTab>();
             FailOn = new Dictionary<string, Exception>(StringComparer.Ordinal);
             FailOnSession = new Dictionary<string, Exception>(StringComparer.Ordinal);
             Calls = new List<Call>();
@@ -140,7 +153,10 @@ namespace JobSearchBuilder.Services
         public Task<BrowserTab> BindActiveTabAsync(string session)
         {
             Record("bind", session, null, null);
-            return Task.FromResult(ActiveTab);
+            BrowserTab bound = BindResults.Count > 0 ? BindResults.Dequeue() : ActiveTab;
+            if (AfterBind != null)
+                AfterBind(session);
+            return Task.FromResult(bound);
         }
 
         public Task UnbindAsync(string session)

@@ -142,8 +142,12 @@ namespace JobSearchBuilder.Services
         {
             JToken data = await RunPageCommandAsync("browser bind", "bind", session, null, null).ConfigureAwait(false);
             JObject root = data as JObject ?? new JObject();
+
+            // Newer extensions report the attached tab's id under "identity"; older ones omit it.
+            JObject identity = root["identity"] as JObject;
             return new BrowserTab
             {
+                TabId = identity == null ? 0 : ReadLong(identity, "tabId"),
                 Active = true,
                 Url = (string)root["url"] ?? string.Empty,
                 Title = (string)root["title"] ?? string.Empty

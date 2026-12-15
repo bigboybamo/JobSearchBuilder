@@ -21,7 +21,13 @@ namespace JobSearchBuilder.Services
     {
         private const string LogComponent = "ApplyAssist";
 
-        public const string TabChangedMessage = "Edge changed tabs while attaching. Try this tab again.";
+        public const string TabChangedMessage = "You switched tabs while this application was being attached. Click Apply to retry it.";
+
+        /// <summary>
+        /// How many times a tab is brought to the front and attached before it is reported as
+        /// failed. A quick tab switch between the two steps attaches the wrong tab once.
+        /// </summary>
+        public const int MaxAttachAttempts = 3;
 
         private readonly IBrowserAutomation _browser;
         private readonly ApplicationAssistService _assist;
@@ -86,7 +92,7 @@ namespace JobSearchBuilder.Services
                             currentWindow = window.Key;
                         }
 
-                        bound = await AttachAsync(tabId, session).ConfigureAwait(false);
+                        bound = await AttachAsync(request.Tab, session).ConfigureAwait(false);
                     }
                     catch (OpenCliException ex)
                     {
@@ -97,7 +103,7 @@ namespace JobSearchBuilder.Services
 
                     if (bound == null)
                     {
-                        AppLog.Warning(LogComponent, "MultiTab", "Attach failed: the tab in front changed.");
+                        AppLog.Warning(LogComponent, "MultiTab", "Attach failed: a different tab was attached on every attempt.");
                         Report(progress, tabId, TabApplyState.Failed, TabChangedMessage, null);
                         continue;
                     }
@@ -112,24 +118,91 @@ namespace JobSearchBuilder.Services
         }
 
         /// <summary>
-        /// Brings the tab to the front and attaches the session to it. Returns null, with the
-        /// session detached, when a different tab ended up attached (the user clicked in Edge).
+        /// Brings the tab to the front and attaches the session to it, retrying when a different
+        /// tab got attached (the user switched tabs between the two steps). Returns null, with the
+        /// session detached, when every attempt attached a different tab.
         /// </summary>
-        private async Task<BrowserTab> AttachAsync(long tabId, string session)
+        /// <remarks>
+        /// Only the tab the session attached to is checked, never the tab in front now: the user
+        /// may move to another tab as soon as the bind is done without affecting the fill.
+        /// </remarks>
+        private async Task<BrowserTab> AttachAsync(BrowserTab requested, string session)
         {
-            await _browser.ActivateTabAsync(tabId).ConfigureAwait(false);
-            BrowserTab bound = await _browser.BindActiveTabAsync(session).ConfigureAwait(false);
-
-            List<BrowserTab> front = await _browser.FindTabsAsync(SupportedAtsPlatforms.TabUrlPatterns, true).ConfigureAwait(false);
-            BrowserTab active = front.FirstOrDefault(t => t.Active);
-            if (active != null && active.TabId == tabId && SameUrl(active.Url, bound.Url))
+            for (int attempt = 1; attempt <= MaxAttachAttempts; attempt++)
             {
-                active.Title = string.IsNullOrEmpty(bound.Title) ? active.Title : bound.Title;
-                return active;
-            }
+                if (attempt > 1)
+                    await RefocusWindowQuietlyAsync(requested.WindowId).ConfigureAwait(false);
 
-            await UnbindQuietlyAsync(session).ConfigureAwait(false);
+                await _browser.ActivateTabAsync(requested.TabId).ConfigureAwait(false);
+                BrowserTab bound = await _browser.BindActiveTabAsync(session).ConfigureAwait(false);
+
+                bool matches;
+                try
+                {
+                    matches = await IsRequestedTabAsync(requested.TabId, bound).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Never leave a session attached to a tab that was not confirmed.
+                    await UnbindQuietlyAsync(session).ConfigureAwait(false);
+                    throw;
+                }
+
+                if (matches)
+                {
+                    return new BrowserTab
+                    {
+                        TabId = requested.TabId,
+                        WindowId = requested.WindowId,
+                        Active = true,
+                        Url = bound.Url,
+                        Title = string.IsNullOrEmpty(bound.Title) ? requested.Title : bound.Title
+                    };
+                }
+
+                await UnbindQuietlyAsync(session).ConfigureAwait(false);
+                AppLog.Debug(LogComponent, "MultiTab", "Attempt " + attempt + " of " + MaxAttachAttempts + " attached a different tab.");
+            }
             return null;
+        }
+
+        /// <summary>
+        /// Brings the job tab's window back to the front before a retry, in case the user moved
+        /// to another window. OpenCLI refuses this while the window holds an attached tab; the
+        /// retry then goes ahead without it.
+        /// </summary>
+        private async Task RefocusWindowQuietlyAsync(long windowId)
+        {
+            if (windowId <= 0)
+                return;
+            try
+            {
+                await _browser.FocusWindowAsync(windowId).ConfigureAwait(false);
+            }
+            catch (OpenCliException)
+            {
+                // Expected once a tab in that window is attached; the tab check still guards the fill.
+            }
+        }
+
+        /// <summary>
+        /// Whether the session attached to the requested tab. OpenCLI reports the attached tab's
+        /// id when its extension is new enough; otherwise the attached URL must belong to the
+        /// requested tab and to no other open job tab, since two tabs with the same URL cannot
+        /// be told apart.
+        /// </summary>
+        private async Task<bool> IsRequestedTabAsync(long tabId, BrowserTab bound)
+        {
+            if (bound == null)
+                return false;
+            if (bound.TabId > 0)
+                return bound.TabId == tabId;
+            if (string.IsNullOrEmpty(bound.Url))
+                return false;
+
+            List<BrowserTab> tabs = await _browser.FindTabsAsync(SupportedAtsPlatforms.TabUrlPatterns, false).ConfigureAwait(false);
+            List<BrowserTab> sameUrl = tabs.Where(t => SameUrl(t.Url, bound.Url)).ToList();
+            return sameUrl.Count == 1 && sameUrl[0].TabId == tabId;
         }
 
         private async Task FillAsync(

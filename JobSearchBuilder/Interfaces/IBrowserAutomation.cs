@@ -34,7 +34,10 @@ namespace JobSearchBuilder.Interfaces
         /// <summary>Focuses a browser window. Refused while the window holds a bound tab.</summary>
         Task FocusWindowAsync(long windowId);
 
-        /// <summary>Attaches the session to the active tab of the last-focused browser window.</summary>
+        /// <summary>
+        /// Attaches the session to the active tab of the last-focused browser window and returns
+        /// that tab. Its <see cref="BrowserTab.TabId"/> is zero when OpenCLI does not report it.
+        /// </summary>
         Task<BrowserTab> BindActiveTabAsync(string session);
 
         /// <summary>Detaches the session without closing the user's tab.</summary>

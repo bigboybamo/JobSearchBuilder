@@ -2862,7 +2862,8 @@ namespace JobSearchBuilder
 
         /// <summary>
         /// Lists the supported job tabs open in Edge and fills the ones the user ticks.
-        /// Nothing is submitted. Each chosen tab is brought to the front once to attach to it.
+        /// Nothing is submitted. Each chosen tab is brought to the front to attach to it, again if
+        /// the user switched tabs at that moment. Filled tabs are unticked so Apply retries the rest.
         /// </summary>
         private void ShowChooseTabsPane(ApplicantProfile applicant, IBrowserAutomation browser)
         {
@@ -3052,8 +3053,9 @@ namespace JobSearchBuilder
                     bool severalWindows = chosen.Select(r => r.Tab.WindowId).Distinct().Count() > 1;
                     DialogResult confirm = MessageBox.Show(pane,
                         "Fill " + chosen.Count + " job application(s)?\r\n\r\n"
-                        + "Edge will switch to each chosen tab once to attach to it"
+                        + "Edge will switch to each chosen tab to attach to it"
                         + (severalWindows ? ", and its windows may come to the front" : string.Empty) + ". "
+                        + "If you switch tabs at that moment, Edge switches back to try again. "
                         + "This uses about " + chosen.Count + "-" + (chosen.Count * 3) + " cents of AI usage.\r\n\r\n"
                         + "Nothing is submitted: review each tab and submit it yourself.",
                         ChooseTabsTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
@@ -3066,8 +3068,9 @@ namespace JobSearchBuilder
                     btnApply.Text = "Filling...";
                     lblSummary.Text = "Filling " + chosen.Count + " application(s)...";
 
+                    // Only the chosen rows start over; unticked rows keep their last result to review.
                     Dictionary<long, ChooseTabsRow> byTab = new Dictionary<long, ChooseTabsRow>();
-                    foreach (ChooseTabsRow row in rows)
+                    foreach (ChooseTabsRow row in chosen)
                     {
                         row.Result = null;
                         row.State = null;
@@ -3127,9 +3130,15 @@ namespace JobSearchBuilder
 
                     btnApply.Text = "Apply";
                     setEditable(true);
+
+                    // Untick filled tabs so clicking Apply again retries only the ones left.
+                    foreach (ChooseTabsRow row in chosen.Where(r => r.State == TabApplyState.Done))
+                        row.Check.Checked = false;
+
                     updateSummary();
                     lblSummary.Text = done + " filled, " + failed + " failed" + (stopped > 0 ? ", " + stopped + " stopped" : string.Empty)
-                        + (done > 0 ? " - click a row to review its fields" : string.Empty);
+                        + (done > 0 ? " - click a row to review its fields" : string.Empty)
+                        + (done < chosen.Count ? " - click Apply to retry the ticked tabs" : string.Empty);
 
                     if (closeWhenStopped)
                     {
