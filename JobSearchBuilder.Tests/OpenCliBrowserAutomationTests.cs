@@ -135,6 +135,19 @@ namespace JobSearchBuilder.Tests
 
             Assert.That(_runner.LastArguments, Is.EqualTo(new[] { "browser", "bind", "--session", Session }));
             Assert.That(tab.Url, Is.EqualTo("https://job-boards.greenhouse.io/x/jobs/1"));
+            Assert.That(tab.TabId, Is.EqualTo(0), "Older extensions do not report the tab id.");
+        }
+
+        [Test]
+        public async Task BindActiveTabAsync_IdentityWithTabId_ReturnsTabId()
+        {
+            _runner.Enqueue("{\"ok\":true,\"data\":{\"session\":\"jobsearchbuilder\",\"url\":\"https://jobs.lever.co/x/2\",\"title\":\"Apply\","
+                + "\"identity\":{\"tabId\":1234,\"url\":\"https://jobs.lever.co/x/2\",\"title\":\"Apply\",\"origin\":\"https://jobs.lever.co\"}}}");
+
+            BrowserTab tab = await _automation.BindActiveTabAsync(Session);
+
+            Assert.That(tab.TabId, Is.EqualTo(1234));
+            Assert.That(tab.Url, Is.EqualTo("https://jobs.lever.co/x/2"));
         }
 
         [Test]
