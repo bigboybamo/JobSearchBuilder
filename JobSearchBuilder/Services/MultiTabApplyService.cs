@@ -130,10 +130,25 @@ namespace JobSearchBuilder.Services
         {
             for (int attempt = 1; attempt <= MaxAttachAttempts; attempt++)
             {
+                if (attempt > 1)
+                    await RefocusWindowQuietlyAsync(requested.WindowId).ConfigureAwait(false);
+
                 await _browser.ActivateTabAsync(requested.TabId).ConfigureAwait(false);
                 BrowserTab bound = await _browser.BindActiveTabAsync(session).ConfigureAwait(false);
 
-                if (await IsRequestedTabAsync(requested.TabId, bound).ConfigureAwait(false))
+                bool matches;
+                try
+                {
+                    matches = await IsRequestedTabAsync(requested.TabId, bound).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Never leave a session attached to a tab that was not confirmed.
+                    await UnbindQuietlyAsync(session).ConfigureAwait(false);
+                    throw;
+                }
+
+                if (matches)
                 {
                     return new BrowserTab
                     {
@@ -152,9 +167,29 @@ namespace JobSearchBuilder.Services
         }
 
         /// <summary>
+        /// Brings the job tab's window back to the front before a retry, in case the user moved
+        /// to another window. OpenCLI refuses this while the window holds an attached tab; the
+        /// retry then goes ahead without it.
+        /// </summary>
+        private async Task RefocusWindowQuietlyAsync(long windowId)
+        {
+            if (windowId <= 0)
+                return;
+            try
+            {
+                await _browser.FocusWindowAsync(windowId).ConfigureAwait(false);
+            }
+            catch (OpenCliException)
+            {
+                // Expected once a tab in that window is attached; the tab check still guards the fill.
+            }
+        }
+
+        /// <summary>
         /// Whether the session attached to the requested tab. OpenCLI reports the attached tab's
-        /// id when its extension is new enough; otherwise the attached URL is compared with the
-        /// requested tab's current URL.
+        /// id when its extension is new enough; otherwise the attached URL must belong to the
+        /// requested tab and to no other open job tab, since two tabs with the same URL cannot
+        /// be told apart.
         /// </summary>
         private async Task<bool> IsRequestedTabAsync(long tabId, BrowserTab bound)
         {
@@ -166,8 +201,8 @@ namespace JobSearchBuilder.Services
                 return false;
 
             List<BrowserTab> tabs = await _browser.FindTabsAsync(SupportedAtsPlatforms.TabUrlPatterns, false).ConfigureAwait(false);
-            BrowserTab requested = tabs.FirstOrDefault(t => t.TabId == tabId);
-            return requested != null && SameUrl(requested.Url, bound.Url);
+            List<BrowserTab> sameUrl = tabs.Where(t => SameUrl(t.Url, bound.Url)).ToList();
+            return sameUrl.Count == 1 && sameUrl[0].TabId == tabId;
         }
 
         private async Task FillAsync(

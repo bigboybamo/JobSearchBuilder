@@ -237,6 +237,62 @@ namespace JobSearchBuilder.Tests
         }
 
         [Test]
+        public async Task RunAsync_BindWithoutTabIdUrlOpenInTwoTabs_FailsAndNothingFilled()
+        {
+            // The same posting is open twice; without a tab id the attached one is unknown.
+            _browser.Tabs.Add(new BrowserTab { TabId = 7, WindowId = 10, Url = _lever.Url, Title = "Globex" });
+            for (int i = 0; i < MultiTabApplyService.MaxAttachAttempts; i++)
+                _browser.BindResults.Enqueue(new BrowserTab { Url = _lever.Url, Title = "Globex" });
+
+            await Run(Requests(_lever));
+
+            Assert.That(_progress.Last(2).State, Is.EqualTo(TabApplyState.Failed));
+            Assert.That(_progress.Last(2).Message, Is.EqualTo(MultiTabApplyService.TabChangedMessage));
+            Assert.That(Sessions("fill"), Is.Empty);
+        }
+
+        [Test]
+        public async Task RunAsync_TabCheckThrowsAfterBind_DetachesAndFailsThatTab()
+        {
+            _browser.BindResults.Enqueue(new BrowserTab { Url = _lever.Url, Title = "Globex" });
+            _browser.FailOn["findTabs"] = new OpenCliException("timeout", 1, "OpenCLI did not answer in time.");
+
+            await Run(Requests(_lever));
+
+            Assert.That(_progress.Last(2).State, Is.EqualTo(TabApplyState.Failed));
+            Assert.That(_progress.Last(2).Message, Is.EqualTo("OpenCLI did not answer in time."));
+            Assert.That(Sessions("unbind"), Is.EqualTo(new[] { "jobsearchbuilder-2" }));
+            Assert.That(Sessions("fill"), Is.Empty);
+        }
+
+        [Test]
+        public async Task RunAsync_DifferentWindowBoundOnce_RetryRefocusesJobWindowFirst()
+        {
+            // The user clicked into window 20 between activate and bind.
+            _browser.BindResults.Enqueue(_ashby);
+
+            await Run(Requests(_lever));
+
+            Assert.That(_progress.Last(2).State, Is.EqualTo(TabApplyState.Done));
+            Assert.That(Values("focusWindow"), Is.EqualTo(new[] { "10" }));
+            int focus = _browser.Calls.FindIndex(c => c.Operation == "focusWindow");
+            int secondBind = _browser.Calls.FindLastIndex(c => c.Operation == "bind");
+            Assert.That(focus, Is.LessThan(secondBind));
+        }
+
+        [Test]
+        public async Task RunAsync_RefocusRefusedOnRetry_StillRetriesAndFills()
+        {
+            _browser.BindResults.Enqueue(_userTab);
+            _browser.FailOn["focusWindow"] = new OpenCliException("managed_resource_conflict", 1, "The operation touches an active OpenCLI session.");
+
+            await Run(Requests(_lever));
+
+            Assert.That(_progress.Last(2).State, Is.EqualTo(TabApplyState.Done));
+            Assert.That(Sessions("fill"), Is.EqualTo(new[] { "jobsearchbuilder-2" }));
+        }
+
+        [Test]
         public async Task RunAsync_OneTabFails_OthersStillFilled()
         {
             _browser.FailOnSession["jobsearchbuilder-2"] = new OpenCliException("page_crashed", 1, "The page stopped responding.");
